@@ -3,14 +3,16 @@
  * (`src/ui/scene-exit-presentation.ts`; planner CG-0MWZCKY1W008JV83, SFX
  * resolver CG-0MWZCLIBF000SU2U).
  *
- * Everything here runs in a plain Node environment: both the planner and the
- * SFX resolver are pure and Phaser-free, so the step order, the reduced-motion
- * collapse, the default dwell times, the SFX mapping and the total (never
- * throwing) playback wrapper are asserted without a scene, a timer or a
- * browser. The rendered presentation is covered separately by the browser
- * suite.
+ * Everything here runs in a plain Node environment: the module is node-safe
+ * (Phaser is a type-only import), so the step order, the reduced-motion
+ * collapse, the default dwell times, the SFX mapping, the total (never
+ * throwing) playback wrapper and the `presentSceneExit()` lifecycle are
+ * asserted with a stub scene and a manual scheduler — no Phaser instance, no
+ * wall-clock timer and no browser. The rendered presentation is covered
+ * separately by the browser suite.
  */
 
+import type Phaser from 'phaser';
 import { describe, expect, it, vi } from 'vitest';
 import {
   COMMON_SFX_KEYS,
@@ -24,9 +26,14 @@ import {
   SCENE_EXIT_TEXT_SEPARATOR,
   playSceneExitSfx,
   planSceneExitPresentation,
+  presentSceneExit,
   resolveSceneExitSfxKey,
+  type PresentSceneExitOptions,
   type SceneExitPlan,
   type SceneExitPlanOptions,
+  type SceneExitPresentationHandle,
+  type SceneExitPresentationScheduler,
+  type SceneExitPresentationTimer,
   type SceneExitSoundPlayer,
   type SceneExitStepKey,
 } from '../../src/ui/scene-exit-presentation';
@@ -486,5 +493,328 @@ describe('playSceneExitSfx', () => {
       'success',
       'The road south',
     ]);
+  });
+});
+
+// ── presentSceneExit lifecycle (Node, no Phaser) ──────────────────────────
+//
+// The rendered banner is proved in the browser suite; this block owns the
+// lifecycle contract in Node so a teardown regression fails in seconds rather
+// than in a headless browser. The helper only needs a scene-shaped host
+// (`add.text`, `input`/`input.keyboard`, `events`) plus the scheduler seam, so
+// a stub records every created object, every listener and every timer.
+
+interface StubTextObject {
+  visible: boolean;
+  destroyed: boolean;
+  destroyCalls: number;
+  setVisible(visible: boolean): StubTextObject;
+  setDepth(depth: number): StubTextObject;
+  setOrigin(x: number, y?: number): StubTextObject;
+  setScrollFactor(x: number, y?: number): StubTextObject;
+  setColor(color: string): StubTextObject;
+  destroy(): void;
+}
+
+/** A text object that records the lifecycle calls the helper makes on it. */
+function createStubTextObject(): StubTextObject {
+  const object: StubTextObject = {
+    visible: false,
+    destroyed: false,
+    destroyCalls: 0,
+    setVisible(visible) {
+      object.visible = visible;
+      return object;
+    },
+    setDepth() {
+      return object;
+    },
+    setOrigin() {
+      return object;
+    },
+    setScrollFactor() {
+      return object;
+    },
+    setColor() {
+      return object;
+    },
+    destroy() {
+      object.destroyed = true;
+      object.destroyCalls += 1;
+    },
+  };
+  return object;
+}
+
+/** Minimal emitter standing in for Phaser's input/keyboard/events sources. */
+interface FakeEmitter {
+  on(event: string, handler: () => void): void;
+  off(event: string, handler: () => void): void;
+  count(event: string): number;
+  emit(event: string): void;
+}
+
+function createFakeEmitter(): FakeEmitter {
+  const handlers = new Map<string, Array<() => void>>();
+  return {
+    on(event, handler) {
+      const list = handlers.get(event) ?? [];
+      list.push(handler);
+      handlers.set(event, list);
+    },
+    off(event, handler) {
+      const list = handlers.get(event);
+      if (!list) return;
+      const index = list.indexOf(handler);
+      if (index >= 0) list.splice(index, 1);
+    },
+    count(event) {
+      return (handlers.get(event) ?? []).length;
+    },
+    emit(event) {
+      for (const handler of [...(handlers.get(event) ?? [])]) handler();
+    },
+  };
+}
+
+interface ScheduledCall {
+  cancelled: boolean;
+  callback: () => void;
+}
+
+/** Deterministic scheduler: the sequence runs only when the test fires it. */
+class ManualScheduler implements SceneExitPresentationScheduler {
+  readonly calls: ScheduledCall[] = [];
+
+  after(_delayMs: number, callback: () => void): SceneExitPresentationTimer {
+    const call: ScheduledCall = { cancelled: false, callback };
+    this.calls.push(call);
+    return {
+      cancel: () => {
+        call.cancelled = true;
+      },
+    };
+  }
+
+  /** Timers still armed — i.e. anything teardown failed to cancel. */
+  get pending(): number {
+    return this.calls.filter((call) => !call.cancelled).length;
+  }
+
+  /** Fire every armed timer in order, including ones scheduled while firing. */
+  fireAll(): void {
+    for (const call of this.calls) {
+      if (call.cancelled) continue;
+      call.cancelled = true;
+      call.callback();
+    }
+  }
+}
+
+interface SceneExitHarness {
+  readonly created: StubTextObject[];
+  readonly scheduler: ManualScheduler;
+  readonly input: FakeEmitter;
+  readonly keyboard: FakeEmitter;
+  readonly events: FakeEmitter;
+  present(overrides?: Partial<PresentSceneExitOptions>): SceneExitPresentationHandle;
+}
+
+/**
+ * A scene-shaped host with no Phaser: `add.text` records every banner object,
+ * the emitters record every listener and the injected scheduler records every
+ * timer.
+ */
+function createSceneExitHarness(): SceneExitHarness {
+  const created: StubTextObject[] = [];
+  const input = createFakeEmitter();
+  const keyboard = createFakeEmitter();
+  const events = createFakeEmitter();
+  const scheduler = new ManualScheduler();
+
+  const scene = {
+    add: {
+      text: () => {
+        const object = createStubTextObject();
+        created.push(object);
+        return object;
+      },
+    },
+    input: { ...input, keyboard },
+    events,
+  } as unknown as Phaser.Scene;
+
+  const anchors: PresentSceneExitOptions['anchors'] = {
+    actTitle: { x: 100, y: 100 },
+    sceneTitle: { x: 100, y: 120 },
+    outcome: { x: 800, y: 100 },
+    route: { x: 800, y: 120 },
+  };
+
+  return {
+    created,
+    scheduler,
+    input,
+    keyboard,
+    events,
+    present(overrides = {}) {
+      return presentSceneExit(scene, {
+        actTitle: 'Act I',
+        sceneTitle: 'The Arrival',
+        outcome: 'success',
+        route: 'The road south',
+        anchors,
+        reducedMotion: false,
+        soundManager: null,
+        sfx: null,
+        scheduler,
+        ...overrides,
+      });
+    },
+  };
+}
+
+describe('presentSceneExit lifecycle idempotence (Node)', () => {
+  it('destroy() twice leaves no residue and never throws', () => {
+    const harness = createSceneExitHarness();
+    const onComplete = vi.fn();
+    const handle = harness.present({ onComplete });
+
+    expect(harness.created).toHaveLength(4);
+    expect(harness.scheduler.pending).toBe(1);
+    expect(harness.input.count('pointerdown')).toBe(1);
+    expect(harness.keyboard.count('keydown')).toBe(1);
+    expect(harness.events.count('shutdown')).toBe(1);
+
+    handle.destroy();
+
+    expect(handle.destroyed).toBe(true);
+    expect(handle.done).toBe(true);
+    for (const object of harness.created) {
+      expect(object.destroyed).toBe(true);
+      expect(object.destroyCalls).toBe(1);
+    }
+    expect(harness.scheduler.pending).toBe(0);
+    expect(harness.input.count('pointerdown')).toBe(0);
+    expect(harness.keyboard.count('keydown')).toBe(0);
+    expect(harness.events.count('shutdown')).toBe(0);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+
+    // AC6: a repeat destroy changes nothing — no second object destroy, no
+    // second completion callback, no throw.
+    expect(() => handle.destroy()).not.toThrow();
+    expect(handle.destroyed).toBe(true);
+    expect(harness.scheduler.pending).toBe(0);
+    for (const object of harness.created) expect(object.destroyCalls).toBe(1);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('skip() is idempotent: reveals every field, settles once and keeps only the shutdown hook', async () => {
+    const harness = createSceneExitHarness();
+    const onComplete = vi.fn();
+    const handle = harness.present({ onComplete });
+
+    handle.skip();
+
+    expect(handle.done).toBe(true);
+    await handle.promise;
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    for (const object of harness.created) expect(object.visible).toBe(true);
+    // A dismissal releases the skip-on-input bindings but keeps the banner
+    // readable and wired to the scene's teardown until destroy().
+    expect(harness.input.count('pointerdown')).toBe(0);
+    expect(harness.keyboard.count('keydown')).toBe(0);
+    expect(harness.events.count('shutdown')).toBe(1);
+    expect(harness.scheduler.pending).toBe(0);
+
+    // A second skip cannot re-dismiss or re-notify the caller.
+    expect(() => handle.skip()).not.toThrow();
+    expect(handle.done).toBe(true);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+
+    // Teardown after dismissal is still total, and stays idempotent.
+    handle.destroy();
+    expect(handle.destroyed).toBe(true);
+    for (const object of harness.created) {
+      expect(object.destroyed).toBe(true);
+      expect(object.destroyCalls).toBe(1);
+    }
+    expect(harness.events.count('shutdown')).toBe(0);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('a scene shutdown tears an active banner down with no residue', async () => {
+    const harness = createSceneExitHarness();
+    const onComplete = vi.fn();
+    const handle = harness.present({ onComplete });
+
+    expect(harness.scheduler.pending).toBe(1);
+
+    harness.events.emit('shutdown');
+
+    expect(handle.destroyed).toBe(true);
+    expect(handle.done).toBe(true);
+    await handle.promise;
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    for (const object of harness.created) {
+      expect(object.destroyed).toBe(true);
+      expect(object.destroyCalls).toBe(1);
+    }
+    expect(harness.scheduler.pending).toBe(0);
+    expect(harness.input.count('pointerdown')).toBe(0);
+    expect(harness.keyboard.count('keydown')).toBe(0);
+    expect(harness.events.count('shutdown')).toBe(0);
+  });
+
+  it('auto-advance then a late shutdown settles and tears down exactly once', async () => {
+    const harness = createSceneExitHarness();
+    const onComplete = vi.fn();
+    const handle = harness.present({ onComplete });
+
+    harness.scheduler.fireAll();
+
+    expect(handle.done).toBe(true);
+    expect(handle.destroyed).toBe(false);
+    await handle.promise;
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    for (const object of harness.created) expect(object.visible).toBe(true);
+    expect(harness.scheduler.pending).toBe(0);
+
+    // The dismissed banner is still wired, so a scene shutdown clears it.
+    harness.events.emit('shutdown');
+    expect(handle.destroyed).toBe(true);
+    for (const object of harness.created) {
+      expect(object.destroyed).toBe(true);
+      expect(object.destroyCalls).toBe(1);
+    }
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('the instant reduced-motion path tears down cleanly with no timer or input listeners', async () => {
+    const harness = createSceneExitHarness();
+    const onComplete = vi.fn();
+    const handle = harness.present({ reducedMotion: true, onComplete });
+
+    expect(handle.plan.instant).toBe(true);
+    expect(handle.done).toBe(true);
+    await handle.promise;
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    for (const object of harness.created) expect(object.visible).toBe(true);
+    // Instant means instant: no timer, no skip listeners, but still teardown-safe.
+    expect(harness.scheduler.pending).toBe(0);
+    expect(harness.scheduler.calls).toHaveLength(0);
+    expect(harness.input.count('pointerdown')).toBe(0);
+    expect(harness.keyboard.count('keydown')).toBe(0);
+    expect(harness.events.count('shutdown')).toBe(1);
+
+    handle.destroy();
+    expect(handle.destroyed).toBe(true);
+    for (const object of harness.created) {
+      expect(object.destroyed).toBe(true);
+      expect(object.destroyCalls).toBe(1);
+    }
+    expect(harness.events.count('shutdown')).toBe(0);
+    expect(() => handle.destroy()).not.toThrow();
+    expect(onComplete).toHaveBeenCalledTimes(1);
   });
 });

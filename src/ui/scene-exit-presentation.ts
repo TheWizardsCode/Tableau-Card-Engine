@@ -693,8 +693,10 @@ function createSceneScheduler(
  * and destroys every created object. Both are idempotent, `skip()` after
  * `destroy()` is a no-op, and `destroy()` settles the promise (the caller never
  * hangs) exactly once. The reveal is visibility-based, not tween-based, so the
- * helper creates no tweens and teardown cannot strand one; the browser suite
- * asserts both no orphaned objects and no tween residue.
+ * helper creates no tweens and teardown cannot strand one; the Node unit suite
+ * asserts the lifecycle (idempotence, exactly-once settle, no timer/listener
+ * residue) against a stub host, and the browser suite asserts both no orphaned
+ * objects and no tween residue.
  */
 export function presentSceneExit(
   scene: Phaser.Scene,

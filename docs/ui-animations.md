@@ -853,9 +853,13 @@ Presenting a banner is a full lifecycle, not just a draw
   `done` reports that the promise has settled.
 
 The reveal is visibility-based, not tween-based: the helper creates **no**
-tweens, so teardown cannot strand one. The browser suite asserts the timer and
-listener counts return to their pre-presentation values, the scene's display
-list is empty afterwards, and no tween remains.
+tweens, so teardown cannot strand one. The lifecycle is asserted twice, at two
+speeds: the Node unit suite (`tests/ui/scene-exit-presentation.test.ts`) drives
+a stub scene and a manual scheduler to prove `destroy()`/`skip()` idempotence,
+the exactly-once promise and `onComplete`, and the return of every timer and
+listener count without a browser; the browser suite re-proves the same contract
+against a real Phaser scene — timer and listener counts back to their
+pre-presentation values, an empty display list afterwards, and no tween left.
 
 ### Pacing and sequencing
 
