@@ -18,10 +18,16 @@
  *   descriptor, and the host recovers it by keying its dispatch off the id it
  *   supplied.
  *
- * This slice establishes the module's contract types, its pure positioning
- * **and** the themed DOM overlay view that paints a menu at the pointer and
- * routes a choice back, so the scene-lifecycle controller can be added on top
- * without redefining any of them.
+ * The module is built in three layers: the contract types and pure placement
+ * ({@link computeContextMenuPosition}), the themed DOM overlay view
+ * ({@link ContextMenuView}) that paints a menu at the pointer and routes a
+ * choice back, and the scene-lifecycle controller
+ * ({@link ContextMenuSceneController}) that owns the view for a scene's
+ * lifetime — creating it, installing the canvas-scoped native-menu
+ * suppression ({@link suppressCanvasContextMenu}), retaining the event-time
+ * request so a chosen action targets the pressed entity, and tearing
+ * everything down on scene shutdown. Every layer is host-neutral: a game can
+ * use any of them without the module learning game vocabulary.
  *
  * @module src/ui/ContextMenu
  */
@@ -585,5 +591,185 @@ export class ContextMenuView {
   private choose(action: ContextMenuAction): void {
     this.onAction(action.id, action);
     this.dismiss();
+  }
+}
+
+/**
+ * Register the scoped native-context-menu suppression for the game canvas.
+ *
+ * The browser's `contextmenu` default action is cancelled **on the canvas
+ * element only** — the listener is never installed on the document or the
+ * window, so right-clicking anywhere else on the page keeps the browser's own
+ * menu. Cancelling during the canvas element's phase is enough to stop the
+ * native menu: the default action is decided by the cancelable flag, not by
+ * where the bubble ends.
+ *
+ * @param canvas The game canvas, or `null`/`undefined` in a headless host.
+ * @returns An idempotent disposer that removes exactly this listener — call it
+ *   on scene teardown so no handler survives a scene switch.
+ */
+export function suppressCanvasContextMenu(
+  canvas: EventTarget | null | undefined,
+): () => void {
+  const target = canvas as {
+    addEventListener?: (type: string, handler: (event: Event) => void) => void;
+    removeEventListener?: (type: string, handler: (event: Event) => void) => void;
+  } | null | undefined;
+  if (!target || typeof target.addEventListener !== 'function') return () => {};
+
+  const handler = (event: Event): void => {
+    event.preventDefault();
+  };
+  target.addEventListener('contextmenu', handler);
+
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    target.removeEventListener?.('contextmenu', handler);
+  };
+}
+
+/** Construction options for {@link ContextMenuSceneController}. */
+export interface ContextMenuSceneControllerOptions {
+  /**
+   * Dismiss the host's shared tooltip and clear its pending bookkeeping.
+   *
+   * The engine never imports a game tooltip: the scene supplies the callback
+   * (e.g. a renderer's `dismissCardTooltip`) so opening the menu supersedes
+   * the hover overlay, and closing it leaves no pending dwell behind. Called
+   * first and synchronously on {@link ContextMenuSceneController.show} and
+   * again on every subsequent dismissal.
+   */
+  readonly dismissTooltip: () => void;
+  /**
+   * Forward a chosen action descriptor to the host's dispatch seam.
+   *
+   * The engine performs no command resolution — it hands over the descriptor
+   * it was handed, and the host recovers its own dispatch data (its typed
+   * kind, an index) by keying off the `id` it supplied on
+   * {@link ContextMenuAction}. Never invoked by a dismissal.
+   */
+  readonly onAction: (action: ContextMenuAction) => void;
+  /** Injectable document for headless unit tests (see {@link ContextMenuView}). */
+  readonly document?: Document | null;
+  /** Injectable window for headless unit tests (see {@link ContextMenuView}). */
+  readonly window?: Window | null;
+}
+
+/**
+ * The scene-lifecycle owner of the right-click menu.
+ *
+ * This is the seam between the DOM view and a game scene: it creates the view,
+ * installs the canvas-scoped native-menu suppression, remembers the
+ * **event-time** menu request so a chosen action targets what was actually
+ * pressed, and tears everything down on scene shutdown. Keeping it
+ * renderer-free (it only touches the DOM and two injected callbacks) makes the
+ * whole lifecycle unit-testable without a Phaser scene.
+ *
+ * The {@link dismiss} method is also the **repaint** seam: the renderer calls
+ * it from `refreshAll`, so a board repaint always closes an open menu. Every
+ * dismissal — controller or view (Escape, outside click, blur, hidden) —
+ * drops the retained request, so a stale action can never dispatch after the
+ * menu is gone.
+ *
+ * `TTarget` is the host's identity for the pressed entity, carried through
+ * from {@link ContextMenuRequest}; it defaults to absent.
+ */
+export class ContextMenuSceneController<TTarget = undefined> {
+  /** The DOM overlay this controller owns. */
+  readonly view: ContextMenuView;
+  private readonly dismissTooltip: () => void;
+  private readonly onAction: (action: ContextMenuAction) => void;
+  /** The request the open menu was built from — cleared on every close. */
+  private request: ContextMenuRequest<TTarget> | null = null;
+  private releaseCanvas: (() => void) | null = null;
+
+  constructor(options: ContextMenuSceneControllerOptions) {
+    this.dismissTooltip = options.dismissTooltip;
+    this.onAction = options.onAction;
+    this.view = new ContextMenuView({
+      onAction: (_actionId, action) => this.choose(action),
+      onDismiss: () => this.handleDismissed(),
+      document: options.document,
+      window: options.window,
+    });
+  }
+
+  /** Whether the menu is currently painted. */
+  get isOpen(): boolean {
+    return this.view.isOpen;
+  }
+
+  /**
+   * Suppress the native context menu on the game canvas.
+   *
+   * Re-attaching releases the previous listener first, so a repeated call can
+   * never stack handlers; a headless host without a canvas is a no-op.
+   */
+  attach(canvas: EventTarget | null | undefined): void {
+    this.releaseCanvas?.();
+    this.releaseCanvas = suppressCanvasContextMenu(canvas);
+  }
+
+  /**
+   * Open (or repaint) the menu for an event-time request.
+   *
+   * The tooltip is dismissed **first and synchronously**, so the menu opens
+   * immediately and supersedes any visible tooltip for the pressed target
+   * rather than waiting out the hover dwell. The request is retained for the
+   * menu's lifetime so a chosen action targets the pressed entity.
+   */
+  show(request: ContextMenuRequest<TTarget>): void {
+    this.dismissTooltip();
+    this.request = request;
+    this.view.show(request.content, request.screenX, request.screenY);
+  }
+
+  /**
+   * Close the menu without an action (repaint, stale target, Escape, outside
+   * click, blur/hidden).
+   *
+   * The request is dropped with the menu, so a stale action can never dispatch
+   * afterwards. Idempotent.
+   */
+  dismiss(): void {
+    this.request = null;
+    this.view.dismiss();
+  }
+
+  /**
+   * Forward a chosen descriptor against the event-time request and close.
+   *
+   * Public so the unit spec can exercise the routing directly; production
+   * callers reach it through the view's action callback. A descriptor that
+   * arrives with no open request is a no-op — the menu's request was already
+   * cleared by a dismissal.
+   */
+  choose(action: ContextMenuAction): void {
+    if (!this.request) return;
+    // Close before forwarding: the menu must never outlive the choice (the
+    // host's dispatch may itself repaint, which dismisses again — idempotently).
+    this.dismiss();
+    this.onAction(action);
+  }
+
+  /**
+   * Remove the canvas listener and the overlay (scene shutdown).
+   *
+   * Leaves no node, listener or retained request behind. Idempotent, and not a
+   * dismissal — the tooltip hook is not invoked.
+   */
+  destroy(): void {
+    this.request = null;
+    this.releaseCanvas?.();
+    this.releaseCanvas = null;
+    this.view.destroy();
+  }
+
+  /** Every view dismissal clears the request and the superseded tooltip. */
+  private handleDismissed(): void {
+    this.request = null;
+    this.dismissTooltip();
   }
 }

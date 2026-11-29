@@ -3,7 +3,10 @@ import {
   computeContextMenuPosition,
   DEFAULT_CONTEXT_MENU_THEME,
   ContextMenuView,
+  ContextMenuSceneController,
+  suppressCanvasContextMenu,
   type ContextMenuAction,
+  type ContextMenuRequest,
   type ContextMenuTheme,
   type ContextMenuViewContent,
 } from '../../src/ui/ContextMenu';
@@ -272,6 +275,13 @@ function makeFakeWindow(innerWidth = 800, innerHeight = 600): any {
   };
   Object.assign(win, makeEventTarget(win));
   return win;
+}
+
+/** A fake canvas element — the `contextmenu` suppression target. */
+function makeFakeCanvas(): any {
+  const canvas: any = { _listeners: {} as Record<string, StoredListener[]> };
+  Object.assign(canvas, makeEventTarget(canvas));
+  return canvas;
 }
 
 /** Shared fixture content: two detail lines and two actions. */
@@ -750,5 +760,301 @@ describe('ContextMenu theme', () => {
     for (const entry of h.entries()) {
       expect(entry.className).toBe('tce-menu-entry');
     }
+  });
+});
+
+// ── Canvas suppression + scene lifecycle controller (CG-0MX2532EK001Y6OV) ──
+
+/** Shared event-time request: content + pointer + a host target identity. */
+const REQUEST: ContextMenuRequest<{ id: string }> = {
+  content: CONTENT,
+  screenX: 120,
+  screenY: 80,
+  target: { id: 'card-7' },
+};
+
+describe('suppressCanvasContextMenu', () => {
+  it('registers exactly one contextmenu listener on the canvas and preventDefaults it', () => {
+    const canvas: any = makeFakeCanvas();
+    const release = suppressCanvasContextMenu(canvas);
+
+    expect(canvas._listeners['contextmenu']).toHaveLength(1);
+
+    const preventDefault = vi.fn();
+    canvas.emit('contextmenu', { preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+
+    release();
+  });
+
+  it('installs the listener on the canvas only — never on the document or window', () => {
+    const doc = makeFakeDocument();
+    const win = makeFakeWindow();
+    const canvas: any = makeFakeCanvas();
+    const release = suppressCanvasContextMenu(canvas);
+
+    expect(doc._listeners['contextmenu']).toBeUndefined();
+    expect(win._listeners['contextmenu']).toBeUndefined();
+    expect(canvas._listeners['contextmenu']).toHaveLength(1);
+
+    release();
+  });
+
+  it('release is idempotent and removes exactly this listener', () => {
+    const canvas: any = makeFakeCanvas();
+    const release = suppressCanvasContextMenu(canvas);
+
+    const preventDefault = vi.fn();
+    canvas.emit('contextmenu', { preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+
+    release();
+    release(); // a second release is a no-op
+
+    expect(canvas._listeners['contextmenu']).toHaveLength(0);
+    canvas.emit('contextmenu', { preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(1); // nothing suppressed after release
+  });
+
+  it('returns a no-op handle for null, undefined and listener-less targets', () => {
+    const canvas: any = makeFakeCanvas();
+
+    const releaseNull = suppressCanvasContextMenu(null);
+    const releaseUndefined = suppressCanvasContextMenu(undefined);
+    const releaseBare = suppressCanvasContextMenu({} as EventTarget);
+
+    expect(() => releaseNull()).not.toThrow();
+    expect(() => releaseUndefined()).not.toThrow();
+    expect(() => releaseBare()).not.toThrow();
+    expect(canvas._listeners['contextmenu']).toBeUndefined();
+  });
+});
+
+interface ControllerHarness {
+  doc: any;
+  win: any;
+  canvas: any;
+  controller: ContextMenuSceneController<{ id: string }>;
+  dismissTooltip: ReturnType<typeof vi.fn>;
+  onAction: ReturnType<typeof vi.fn>;
+  /** Ordered record of every injected-callback invocation. */
+  calls: string[];
+  root(): any;
+  /** The detail block the view painted (second created node). */
+  detailNode(): any;
+}
+
+function makeControllerHarness(): ControllerHarness {
+  const doc = makeFakeDocument();
+  const win = makeFakeWindow();
+  const canvas: any = makeFakeCanvas();
+  const calls: string[] = [];
+  const dismissTooltip = vi.fn(() => {
+    calls.push('dismissTooltip');
+  });
+  const onAction = vi.fn(() => {
+    calls.push('onAction');
+  });
+  const controller = new ContextMenuSceneController<{ id: string }>({
+    dismissTooltip,
+    onAction,
+    document: doc,
+    window: win,
+  });
+  return {
+    doc,
+    win,
+    canvas,
+    controller,
+    dismissTooltip,
+    onAction,
+    calls,
+    root: () => doc.body.children[0],
+    detailNode: () => doc.created[1],
+  };
+}
+
+describe('ContextMenuSceneController', () => {
+  it('attach registers canvas suppression once; a repeated attach releases the previous listener first', () => {
+    const h = makeControllerHarness();
+    h.controller.attach(h.canvas);
+    expect(h.canvas._listeners['contextmenu']).toHaveLength(1);
+    const firstHandler = h.canvas._listeners['contextmenu'][0].handler;
+
+    h.controller.attach(h.canvas);
+
+    expect(h.canvas._listeners['contextmenu']).toHaveLength(1);
+    expect(h.canvas._listeners['contextmenu'][0].handler).not.toBe(firstHandler);
+  });
+
+  it('attach with no canvas is a headless no-op and the controller stays functional', () => {
+    const h = makeControllerHarness();
+    h.controller.attach(null);
+    expect(h.canvas._listeners['contextmenu']).toBeUndefined();
+
+    h.controller.show(REQUEST);
+    expect(h.controller.isOpen).toBe(true);
+  });
+
+  it('show dismisses the tooltip hook first, retains the request and paints via the view', () => {
+    const h = makeControllerHarness();
+    h.root().offsetWidth = 120;
+    h.root().offsetHeight = 80;
+
+    h.controller.show(REQUEST);
+
+    // The tooltip is dismissed first and synchronously — before the paint.
+    expect(h.dismissTooltip).toHaveBeenCalledTimes(1);
+    expect(h.controller.isOpen).toBe(true);
+    expect(h.root().style.display).toBe('block');
+    expect(h.detailNode().textContent).toBe('Ace of Spades\nRank 1 · red');
+    expect(h.root().style.left).toBe('120px');
+    expect(h.root().style.top).toBe('80px');
+  });
+
+  it('show while open repaints in place (right-click on another target)', () => {
+    const h = makeControllerHarness();
+    h.root().offsetWidth = 120;
+    h.root().offsetHeight = 80;
+    h.controller.show(REQUEST);
+    const firstRoot = h.doc.body.children[0];
+
+    h.controller.show({
+      content: { detailLines: ['Queen of Hearts'], actions: [{ id: 'play', label: 'Play' }] },
+      screenX: 200,
+      screenY: 200,
+    });
+
+    expect(h.doc.body.children).toHaveLength(1);
+    expect(h.doc.body.children[0]).toBe(firstRoot);
+    expect(h.detailNode().textContent).toBe('Queen of Hearts');
+    expect(h.controller.isOpen).toBe(true);
+    expect(h.root().style.left).toBe('200px');
+  });
+
+  it('choose forwards the chosen action against the retained request, then dismisses', () => {
+    const h = makeControllerHarness();
+    h.controller.show(REQUEST);
+
+    h.controller.choose(CONTENT.actions[0]);
+
+    expect(h.onAction).toHaveBeenCalledTimes(1);
+    expect(h.onAction).toHaveBeenCalledWith(CONTENT.actions[0]);
+    expect(h.controller.isOpen).toBe(false);
+
+    // The request is gone with the menu — a second choice never dispatches.
+    h.controller.choose(CONTENT.actions[1]);
+    expect(h.onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('choose routes the view action callback through the retained request', () => {
+    const h = makeControllerHarness();
+    h.controller.show(REQUEST);
+
+    // The view's entries call the controller's choose via the menu's action path.
+    const entry = h.root().children[h.root().children.length - 1].children[0];
+    entry.emit('click', { preventDefault: vi.fn() });
+
+    expect(h.onAction).toHaveBeenCalledTimes(1);
+    expect(h.onAction).toHaveBeenCalledWith(CONTENT.actions[0]);
+    expect(h.controller.isOpen).toBe(false);
+  });
+
+  it('choose with no open request is a no-op', () => {
+    const h = makeControllerHarness();
+    h.controller.choose(CONTENT.actions[0]);
+    expect(h.onAction).not.toHaveBeenCalled();
+  });
+
+  it('a stale action can never dispatch after a dismissal cleared the request', () => {
+    const h = makeControllerHarness();
+    h.controller.show(REQUEST);
+    h.controller.dismiss();
+
+    h.controller.choose(CONTENT.actions[0]);
+
+    expect(h.onAction).not.toHaveBeenCalled();
+    expect(h.controller.isOpen).toBe(false);
+  });
+
+  it('dismiss (the repaint seam) drops the request and hides the view without invoking the action callback', () => {
+    const h = makeControllerHarness();
+    h.controller.show(REQUEST);
+
+    h.controller.dismiss();
+
+    expect(h.controller.isOpen).toBe(false);
+    expect(h.root().style.display).toBe('none');
+    expect(h.onAction).not.toHaveBeenCalled();
+    h.controller.choose(CONTENT.actions[0]);
+    expect(h.onAction).not.toHaveBeenCalled();
+  });
+
+  it('dismiss is idempotent', () => {
+    const h = makeControllerHarness();
+    h.controller.show(REQUEST);
+    h.controller.dismiss();
+    h.controller.dismiss();
+    expect(h.controller.isOpen).toBe(false);
+  });
+
+  it('Escape, outside clicks, blur and hidden all dismiss the menu and clear the request', () => {
+    const h = makeControllerHarness();
+
+    h.controller.show(REQUEST);
+    h.doc.emit('keydown', { key: 'Escape', stopPropagation: vi.fn() });
+    expect(h.controller.isOpen).toBe(false);
+    expect(h.onAction).not.toHaveBeenCalled();
+
+    h.controller.show(REQUEST);
+    h.win.emit('blur', {});
+    expect(h.controller.isOpen).toBe(false);
+
+    h.controller.show(REQUEST);
+    h.doc.emit('pointerdown', { target: makeFakeNode('div') });
+    expect(h.controller.isOpen).toBe(false);
+
+    h.controller.show(REQUEST);
+    h.doc.hidden = true;
+    h.doc.emit('visibilitychange', {});
+    expect(h.controller.isOpen).toBe(false);
+
+    // Each dismissal cleared the retained request — no stale dispatch is possible.
+    h.controller.choose(CONTENT.actions[0]);
+    expect(h.onAction).not.toHaveBeenCalled();
+  });
+
+  it('destroy releases the canvas listener and destroys the view, leaving nothing behind', () => {
+    const h = makeControllerHarness();
+    h.controller.attach(h.canvas);
+    h.controller.show(REQUEST);
+
+    h.controller.destroy();
+
+    // Canvas suppression is gone: a right-click no longer preventDefaults.
+    const preventDefault = vi.fn();
+    h.canvas.emit('contextmenu', { preventDefault });
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(h.canvas._listeners['contextmenu']).toHaveLength(0);
+
+    // No overlay node and no view listeners survive; the retained request is gone.
+    expect(h.doc.body.children).toHaveLength(0);
+    h.doc.emit('keydown', { key: 'Escape' });
+    h.doc.emit('pointerdown', { target: makeFakeNode('div') });
+    h.win.emit('blur', {});
+    h.controller.choose(CONTENT.actions[0]);
+    expect(h.onAction).not.toHaveBeenCalled();
+    // dismissTooltip ran once — for the show(); the destroyed view dismisses nothing.
+    expect(h.dismissTooltip).toHaveBeenCalledTimes(1);
+    expect(h.controller.isOpen).toBe(false);
+  });
+
+  it('destroy is idempotent and leaves no stale request behind', () => {
+    const h = makeControllerHarness();
+    h.controller.show(REQUEST);
+    h.controller.destroy();
+    expect(() => h.controller.destroy()).not.toThrow();
+    h.controller.choose(CONTENT.actions[0]);
+    expect(h.onAction).not.toHaveBeenCalled();
   });
 });
