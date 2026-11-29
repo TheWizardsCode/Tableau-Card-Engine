@@ -5439,7 +5439,7 @@ The shared right-click context menu (`src/ui/ContextMenu.ts`) paints a themed DO
 | Painting the detail lines and actions it is handed, in order, with no filtering or reordering | Which actions exist for the pressed target (and the ordered list) |
 | Placing the menu **at the pointer**, flipped and clamped into the viewport (the tooltip's position maths, zero offset — the menu opens at the cursor, unlike a hover tooltip's 10 px gap) | What an action does when chosen — the engine never resolves or executes an action |
 | Focus and dismissal: Escape (consumed, so a global Escape toggle cannot fire on top), an outside left/right click, window blur, a hidden document, and an explicit `dismiss()` | Detail-line composition — what the lines say about the target |
-| Native `contextmenu` suppression, **scoped to the canvas element only** (`suppressCanvasContextMenu`) | Target resolution — the host's identity for what was pressed (a card, a slot), carried on the request |
+| Native `contextmenu` suppression: **scoped to the canvas element only** (`suppressCanvasContextMenu`), plus the overlay's own root listener so a native right-click hitting the open menu cancels the browser menu (the browser fires `contextmenu` after `pointerdown`, hit-testing the freshly painted overlay) | Target resolution — the host's identity for what was pressed (a card, a slot), carried on the request |
 | Retaining the event-time request so a chosen action targets the pressed entity, and dropping it on every close | Dispatch data — recovered by keying off the `id` the host supplied (its own subtype may carry richer fields) |
 | Teardown on scene shutdown (`destroy()` leaves no node, listener or retained request behind) | |
 
@@ -5459,7 +5459,7 @@ this.contextMenu = new ContextMenuSceneController({
   dismissTooltip: () => this.cardTooltip?.dismiss(),  // opening supersedes the hover overlay
   onAction: (action) => this.handleMenuAction(action), // host dispatch, keyed off action.id
 });
-this.contextMenu.attach(this.game.canvas);             // native menu off on the canvas only
+this.contextMenu.attach(this.game.canvas);             // native menu off on the canvas (the open menu suppresses it on its own root too)
 
 // Secondary-button press (canvas `pointerdown` with button 2 / `contextmenu`):
 const content: ContextMenuViewContent = {

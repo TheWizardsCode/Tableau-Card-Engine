@@ -394,6 +394,44 @@ describe('ContextMenuView', () => {
     expect(h.root.getAttribute('aria-label')).toBe('Card actions');
   });
 
+  it('suppresses the native contextmenu on the overlay root (CG-0MX2ELM1O0084CHG)', () => {
+    // The browser fires `contextmenu` AFTER `pointerdown`, hit-testing the
+    // element now under the cursor — the freshly painted overlay — so the
+    // canvas-scoped suppression never sees it. The overlay's own root must
+    // preventDefault the native menu (a real click inside bubbles from the
+    // entry to the root), registered once and never on document/window.
+    const h = makeHarness();
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
+
+    expect(h.root._listeners['contextmenu']).toHaveLength(1);
+    // The suppression is scoped to the overlay's own node, matching the
+    // component's "canvas only" contract: nothing on document/window.
+    expect(h.doc._listeners['contextmenu']).toBeUndefined();
+    expect(h.win._listeners['contextmenu']).toBeUndefined();
+
+    h.view.show(CONTENT, 10, 10);
+    const preventDefault = vi.fn();
+    h.root.emit('contextmenu', { preventDefault });
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(h.view.isOpen).toBe(true); // suppressed, not dismissed
+    expect(h.onDismiss).not.toHaveBeenCalled();
+    expect(h.onAction).not.toHaveBeenCalled();
+  });
+
+  it('an entry press still picks the action when the overlay is open (no regression)', () => {
+    const h = makeHarness();
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
+    h.view.show(CONTENT, 10, 10);
+
+    h.entries()[0].emit('click', { preventDefault: vi.fn() });
+
+    expect(h.onAction).toHaveBeenCalledTimes(1);
+    expect(h.view.isOpen).toBe(false); // chosen => dismissed
+  });
+
   it('paints detail lines and ordered focusable entries and shows at the pointer', () => {
     const h = makeHarness();
     h.root.offsetWidth = 120;
@@ -604,6 +642,7 @@ describe('ContextMenuView', () => {
   it('destroy() removes the root, the entries and every registered listener', () => {
     const h = makeHarness();
     h.view.show(CONTENT, 10, 10);
+    expect(h.root._listeners['contextmenu']).toHaveLength(1);
 
     h.view.destroy();
 
@@ -611,6 +650,9 @@ describe('ContextMenuView', () => {
     expect(h.root.parentNode).toBeNull();
     expect(h.doc.body.children).toHaveLength(0);
     expect(h.entries().every((e: any) => e.parentNode === null)).toBe(true);
+
+    // The overlay's own native-menu suppression is removed with the node.
+    expect(h.root._listeners['contextmenu']).toHaveLength(0);
 
     // No registered listener survives: firing each path does nothing.
     h.doc.emit('pointerdown', { target: makeFakeNode('div') });

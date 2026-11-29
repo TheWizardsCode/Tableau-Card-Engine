@@ -16,7 +16,10 @@
  *   - a press near the bottom-right viewport corner still paints the menu
  *     fully inside `0..innerWidth` / `0..innerHeight`
  *   - the native `contextmenu` event's `defaultPrevented` is `true` on the
- *     canvas (scene-installed canvas suppression)
+ *     canvas (scene-installed canvas suppression), and a native `contextmenu`
+ *     hit-testing the open overlay is suppressed by the overlay's own root
+ *     listener (CG-0MX2ELM1O0084CHG — the browser only offers its own menu
+ *     where the game's canvas suppression does not reach)
  *   - the scene's repaint/refresh path (`refreshAll`) dismisses an open menu
  *     without dispatching (AC4)
  *
@@ -344,6 +347,53 @@ describe('GymContextMenuScene secondary-button path', () => {
 
     expect(dispatched).toBe(false); // preventDefault() ran
     expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('a native contextmenu hit-testing the open overlay is also suppressed (CG-0MX2ELM1O0084CHG)', async () => {
+    // The browser fires `contextmenu` after the pointer press that painted the
+    // overlay — so the native event's hit-target is the overlay, not the
+    // canvas, and the canvas-scoped guard alone would let the browser menu
+    // appear on top of the game's. The overlay's own root listener must
+    // cancel it. Drive the real flow: right-press the fort (menu opens), then
+    // dispatch a native `contextmenu` at the overlay's own pixel.
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    dispatchSecondaryPress(boot.canvas, scene.targetAnchor.x, scene.targetAnchor.y, 2);
+    const menu = findOpenMenu();
+    expect(menu).not.toBeNull();
+
+    // Hit-test exactly what the browser would: an element inside the overlay
+    // (an entry), where the native event's target lands while the menu is
+    // open.
+    const entry = menuEntries(menu!).find((b) => b.textContent === ATTACK_ENTRY_LABEL);
+    expect(entry).toBeDefined();
+
+    const inOverlay = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+    });
+    const dispatchedInOverlay = entry!.dispatchEvent(inOverlay);
+
+    // The overlay root's listener cancelled it: the browser's native menu is
+    // suppressed for a right-click inside the game menu.
+    expect(dispatchedInOverlay).toBe(false);
+    expect(inOverlay.defaultPrevented).toBe(true);
+    // Suppressed, not dismissed: the game menu stays open, nothing dispatches.
+    expect(scene.contextMenu.isOpen).toBe(true);
+    expect(scene.dispatchedActions).toEqual([]);
+
+    // And a contextmenu hit-testing the overlay root itself (a right-click on
+    // the menu's padding/gap, not an entry) is suppressed the same way.
+    const rootHit = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+    });
+    const dispatchedRoot = menu!.dispatchEvent(rootHit);
+    expect(dispatchedRoot).toBe(false);
+    expect(rootHit.defaultPrevented).toBe(true);
+    expect(scene.contextMenu.isOpen).toBe(true);
   });
 
   it('the scene repaint path dismisses an open menu without dispatching (AC4)', async () => {

@@ -368,6 +368,23 @@ export class ContextMenuView {
     if (this.doc?.hidden) this.dismiss();
   };
 
+  /**
+   * Cancel the browser's native menu on the overlay's own DOM surface.
+   *
+   * The canvas-scoped {@link suppressCanvasContextMenu} guard only sees
+   * `contextmenu` events whose hit-target is the canvas. But the browser
+   * fires `contextmenu` AFTER `pointerdown`, and the menu is painted exactly
+   * where the press landed — so the element now under the cursor is the
+   * overlay itself (fixed, maximum z-index), and the native menu would open on
+   * top of the game's. This handler preventDefaults it, on the root (a real
+   * click on an entry bubbles here). Registered once in the constructor,
+   * removed in {@link destroy} — the same lifecycle as the document/window
+   * listeners.
+   */
+  private readonly handleRootContextMenu = (event: Event): void => {
+    event.preventDefault();
+  };
+
   constructor(options: ContextMenuViewOptions) {
     this.onAction = options.onAction;
     this.onDismiss = options.onDismiss;
@@ -423,6 +440,7 @@ export class ContextMenuView {
     this.detailNode = detailNode;
     this.actionsNode = actionsNode;
 
+    root.addEventListener('contextmenu', this.handleRootContextMenu);
     this.doc.addEventListener('pointerdown', this.handlePointerDown, true);
     this.doc.addEventListener('keydown', this.handleKeyDown);
     this.doc.addEventListener('visibilitychange', this.handleVisibilityChange);
@@ -519,6 +537,7 @@ export class ContextMenuView {
       this.doc.removeEventListener('visibilitychange', this.handleVisibilityChange);
     }
     this.win?.removeEventListener('blur', this.handleWindowBlur);
+    this.root?.removeEventListener('contextmenu', this.handleRootContextMenu);
 
     for (const node of this.actionNodes) node.remove();
     this.actionNodes = [];
