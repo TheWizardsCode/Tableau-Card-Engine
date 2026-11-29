@@ -97,6 +97,9 @@ export const GYM_STORYLINE_KEY = 'GymStorylineScene';
 /** The Long Erasure (full story-line spike) scene key. */
 export const GYM_LONG_ERASURE_KEY = 'GymLongErasureScene';
 
+/** Right-click Context Menu demo scene key. */
+export const GYM_CONTEXT_MENU_KEY = 'GymContextMenuScene';
+
 // ── Registry ──────────────────────────────────────────────
 
 /**
@@ -255,6 +258,12 @@ export const GYM_SCENE_CATALOGUE: GymSceneEntry[] = [
     title: 'In-game DLC Gate',
     description:
       'Gate a DLC content item on the unified action-reward unlock state with the pure DlcGate helper. The content stays locked until the action is verified, then becomes reachable (locked → verified → reachable).',
+  },
+  {
+    sceneKey: GYM_CONTEXT_MENU_KEY,
+    title: 'Right-Click Context Menu',
+    description:
+      'Right-click the Sea Fort to open the shared ContextMenuSceneController at the pointer: data-only detail lines, an ordered action list the scene derives itself, and every dismissal path (Escape, outside press, blur, hidden tab, repaint, teardown) closing without dispatching.',
   },
 ];
 

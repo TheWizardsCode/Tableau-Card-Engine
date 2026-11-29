@@ -1,0 +1,365 @@
+/**
+ * GymContextMenuScene browser spec (CG-0MX2538SN008VNPZ AC5, AC6).
+ *
+ * Drives a **real** secondary-button event over the running scene — a native
+ * `pointerdown`/`mousedown` with `button: 2` dispatched at a known canvas
+ * coordinate — not a synthetic direct `show()` call. The menu's DOM nodes are
+ * queried from `document` (the view appends to `document.body`, never to the
+ * Phaser display list).
+ *
+ * Covered assertions:
+ *   - open-at-cursor (root visible at the pointer's client coordinates)
+ *   - one enabled action dispatches exactly once and closes the menu
+ *   - every dismissal path closes WITHOUT dispatching:
+ *       Escape, a left-button and a right-button press outside the menu,
+ *       window `blur`, `visibilitychange` with `document.hidden`
+ *   - a press near the bottom-right viewport corner still paints the menu
+ *     fully inside `0..innerWidth` / `0..innerHeight`
+ *   - the native `contextmenu` event's `defaultPrevented` is `true` on the
+ *     canvas (scene-installed canvas suppression)
+ *   - the scene's repaint/refresh path (`refreshAll`) dismisses an open menu
+ *     without dispatching (AC4)
+ *
+ * @module tests/gym/GymContextMenu.browser.test
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import Phaser from 'phaser';
+import { GymContextMenuScene } from '../../example-games/gym/scenes/GymContextMenuScene';
+import { GYM_CONTEXT_MENU_KEY } from '../../example-games/gym/GymRegistry';
+import { waitForScene } from '../helpers/waitForScene';
+
+/** Target label of the enabled `attack` action (mirrors the scene's copy). */
+const ATTACK_ENTRY_LABEL = 'Cast cannons at the fort';
+
+/**
+ * Boot the GymContextMenuScene at the layout's base viewport (1280x720), the
+ * resolution the Gym browser suite boots every scene at.
+ */
+async function bootScene(): Promise<{
+  game: Phaser.Game;
+  scene: GymContextMenuScene;
+  canvas: HTMLCanvasElement;
+}> {
+  const container = document.createElement('div');
+  container.id = 'game-container';
+  document.body.appendChild(container);
+
+  const game = new Phaser.Game({
+    type: Phaser.CANVAS,
+    width: 1280,
+    height: 720,
+    parent: 'game-container',
+    backgroundColor: '#1a2a1a',
+    scene: [GymContextMenuScene],
+  });
+
+  await waitForScene(game, GYM_CONTEXT_MENU_KEY);
+  const scene = game.scene.getScene(GYM_CONTEXT_MENU_KEY) as GymContextMenuScene;
+  expect(scene).toBeTruthy();
+  expect(scene.sys.isActive()).toBe(true);
+  return { game, scene, canvas: game.canvas as HTMLCanvasElement };
+}
+
+/**
+ * Dispatch a REAL secondary-button press at game coordinates.
+ *
+ * The browser fires both a `pointerdown` and a `mousedown` for a physical
+ * right click: the `pointerdown` (capture, on document) is the menu view's
+ * own dismissal seam, while Phaser's MouseManager consumes the `mousedown` on
+ * the canvas and feeds its input plugin.
+ */
+function dispatchSecondaryPress(
+  canvas: HTMLCanvasElement,
+  gameX: number,
+  gameY: number,
+  button: 0 | 2,
+): { clientX: number; clientY: number } {
+  const rect = canvas.getBoundingClientRect();
+  const clientX = rect.left + gameX;
+  const clientY = rect.top + gameY;
+
+  canvas.dispatchEvent(
+    new PointerEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      button,
+      buttons: button === 2 ? 2 : 1,
+      clientX,
+      clientY,
+    }),
+  );
+  canvas.dispatchEvent(
+    new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      button,
+      buttons: button === 2 ? 2 : 1,
+      clientX,
+      clientY,
+    }),
+  );
+  return { clientX, clientY };
+}
+
+/** The visible menu root (`display: block`), or null when closed. */
+function findOpenMenu(): HTMLElement | null {
+  const menus = document.querySelectorAll('body > div[role="menu"]');
+  for (const el of menus) {
+    const node = el as HTMLElement;
+    if (node.style.display === 'block') return node;
+  }
+  return null;
+}
+
+/** The menu's entry buttons, in model order. */
+function menuEntries(menu: HTMLElement): HTMLButtonElement[] {
+  return Array.from(menu.querySelectorAll('button[role="menuitem"]'));
+}
+
+describe('GymContextMenuScene secondary-button path', () => {
+  let game: Phaser.Game | null = null;
+
+  afterEach(() => {
+    if (game) game.destroy(true, false);
+    game = null;
+
+    // Sweep any overlay the scene's teardown may have missed.
+    document.querySelectorAll('body > div[role="menu"]').forEach((el) => el.remove());
+    const container = document.getElementById('game-container');
+    if (container) container.remove();
+  });
+
+  it('opens the menu AT THE CURSOR for a real secondary-button press on the canvas (AC5)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    expect(scene.contextMenu.isOpen).toBe(false);
+    expect(findOpenMenu()).toBeNull();
+
+    const { clientX, clientY } = dispatchSecondaryPress(
+      boot.canvas,
+      scene.targetAnchor.x,
+      scene.targetAnchor.y,
+      2,
+    );
+
+    expect(scene.contextMenu.isOpen).toBe(true);
+
+    const menu = findOpenMenu();
+    expect(menu).not.toBeNull();
+    expect(menu!.style.display).toBe('block');
+
+    // Open-at-cursor: the zero-offset placement puts the menu top-left at the
+    // pointer's client coordinates (within the view's 1 px rounding).
+    const rect = menu!.getBoundingClientRect();
+    expect(Math.abs(rect.left - clientX)).toBeLessThanOrEqual(1);
+    expect(Math.abs(rect.top - clientY)).toBeLessThanOrEqual(1);
+
+    // Detail lines are painted first, then the ordered action list.
+    expect(menu!.textContent).toContain('Sea Fort');
+
+    const entries = menuEntries(menu!);
+    expect(entries.map((b) => b.textContent)).toEqual([
+      ATTACK_ENTRY_LABEL,
+      'Study the battlements',
+      'Offer a truce',
+    ]);
+
+    // One disabled entry, carrying its reason in the data (the view disables
+    // the button; the demo surfaces the reason in its status copy).
+    const truce = entries.find((b) => b.textContent === 'Offer a truce');
+    expect(truce).toBeDefined();
+    expect(truce!.disabled).toBe(true);
+    expect(scene.dispatchedActions).toEqual([]);
+  });
+
+  it('dispatches an enabled action exactly once and closes the menu (AC5)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    dispatchSecondaryPress(boot.canvas, scene.targetAnchor.x, scene.targetAnchor.y, 2);
+
+    const menu = findOpenMenu();
+    expect(menu).not.toBeNull();
+
+    const attack = menuEntries(menu!).find((b) => b.textContent === ATTACK_ENTRY_LABEL);
+    expect(attack).toBeDefined();
+    attack!.click(); // real click on the entry button
+
+    // Dispatched exactly once, then the menu closed.
+    expect(scene.dispatchedActions).toEqual(['attack']);
+    expect(scene.contextMenu.isOpen).toBe(false);
+    expect(findOpenMenu()).toBeNull();
+
+    // The action had a visible effect: the status line carries the outcome.
+    const statusText = scene.children.getByName('statusText') as
+      | Phaser.GameObjects.Text
+      | undefined;
+    expect(statusText).toBeDefined();
+    expect(statusText!.text).toContain('Cannons fire on the Sea Fort');
+  });
+
+  it('a click on the disabled entry does not dispatch', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    dispatchSecondaryPress(boot.canvas, scene.targetAnchor.x, scene.targetAnchor.y, 2);
+
+    const menu = findOpenMenu();
+    expect(menu).not.toBeNull();
+    const truce = menuEntries(menu!).find((b) => b.textContent === 'Offer a truce');
+    expect(truce).toBeDefined();
+    expect(truce!.disabled).toBe(true);
+
+    // A disabled button swallows real clicks: nothing dispatches, and the
+    // still-open menu is untouched.
+    truce!.click();
+    expect(scene.dispatchedActions).toEqual([]);
+    expect(scene.contextMenu.isOpen).toBe(true);
+  });
+
+  it('Escape closes the menu without dispatching (AC5)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    dispatchSecondaryPress(boot.canvas, scene.targetAnchor.x, scene.targetAnchor.y, 2);
+    expect(scene.contextMenu.isOpen).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    expect(scene.contextMenu.isOpen).toBe(false);
+    expect(findOpenMenu()).toBeNull();
+    expect(scene.dispatchedActions).toEqual([]);
+  });
+
+  it('a right-button press outside the menu closes it without dispatching (AC5)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    dispatchSecondaryPress(boot.canvas, scene.targetAnchor.x, scene.targetAnchor.y, 2);
+    expect(scene.contextMenu.isOpen).toBe(true);
+
+    // An empty point on the canvas, far from every interactive object.
+    dispatchSecondaryPress(boot.canvas, 200, 650, 2);
+
+    expect(scene.contextMenu.isOpen).toBe(false);
+    expect(findOpenMenu()).toBeNull();
+    expect(scene.dispatchedActions).toEqual([]);
+  });
+
+  it('a left-button press outside the menu closes it without dispatching (AC5)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    dispatchSecondaryPress(boot.canvas, scene.targetAnchor.x, scene.targetAnchor.y, 2);
+    expect(scene.contextMenu.isOpen).toBe(true);
+
+    dispatchSecondaryPress(boot.canvas, 200, 650, 0);
+
+    expect(scene.contextMenu.isOpen).toBe(false);
+    expect(findOpenMenu()).toBeNull();
+    expect(scene.dispatchedActions).toEqual([]);
+  });
+
+  it('window blur closes the menu without dispatching (AC5)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    dispatchSecondaryPress(boot.canvas, scene.targetAnchor.x, scene.targetAnchor.y, 2);
+    expect(scene.contextMenu.isOpen).toBe(true);
+
+    window.dispatchEvent(new Event('blur'));
+
+    expect(scene.contextMenu.isOpen).toBe(false);
+    expect(findOpenMenu()).toBeNull();
+    expect(scene.dispatchedActions).toEqual([]);
+  });
+
+  it('visibilitychange with document.hidden closes the menu without dispatching (AC5)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    dispatchSecondaryPress(boot.canvas, scene.targetAnchor.x, scene.targetAnchor.y, 2);
+    expect(scene.contextMenu.isOpen).toBe(true);
+
+    const originalHidden = document.hidden;
+    try {
+      Object.defineProperty(document, 'hidden', {
+        value: true,
+        configurable: true,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      expect(scene.contextMenu.isOpen).toBe(false);
+      expect(findOpenMenu()).toBeNull();
+      expect(scene.dispatchedActions).toEqual([]);
+    } finally {
+      Object.defineProperty(document, 'hidden', {
+        value: originalHidden,
+        configurable: true,
+      });
+    }
+  });
+
+  it('a press near the bottom-right viewport corner keeps the menu fully inside 0..innerWidth / 0..innerHeight (AC5)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    // Park the demo target near the canvas's bottom-right corner: the canvas
+    // fills/crosses the browser viewport there, so a real right-press on the
+    // fort lands close to the viewport corner. The menu must clamp fully
+    // inside 0..innerWidth / 0..innerHeight (both edges are over-flowing).
+    scene.moveTarget(1240, 660);
+    dispatchSecondaryPress(boot.canvas, scene.targetAnchor.x, scene.targetAnchor.y, 2);
+    expect(scene.contextMenu.isOpen).toBe(true);
+
+    const menu = findOpenMenu();
+    expect(menu).not.toBeNull();
+    const rect = menu!.getBoundingClientRect();
+    expect(rect.left).toBeGreaterThanOrEqual(0);
+    expect(rect.top).toBeGreaterThanOrEqual(0);
+    expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
+    expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
+  });
+
+  it('suppresses the native contextmenu default on the canvas (AC5)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+
+    const event = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+    });
+    const dispatched = boot.canvas.dispatchEvent(event);
+
+    expect(dispatched).toBe(false); // preventDefault() ran
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('the scene repaint path dismisses an open menu without dispatching (AC4)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    dispatchSecondaryPress(boot.canvas, scene.targetAnchor.x, scene.targetAnchor.y, 2);
+    expect(scene.contextMenu.isOpen).toBe(true);
+
+    // The board repaints while the menu is open: the scene's own refresh path
+    // must close it so the stale event-time request can never dispatch.
+    scene.refreshAll();
+
+    expect(scene.contextMenu.isOpen).toBe(false);
+    expect(findOpenMenu()).toBeNull();
+    expect(scene.dispatchedActions).toEqual([]);
+  });
+});
