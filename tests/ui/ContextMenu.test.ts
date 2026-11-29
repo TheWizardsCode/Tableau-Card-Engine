@@ -1058,3 +1058,75 @@ describe('ContextMenuSceneController', () => {
     expect(h.onAction).not.toHaveBeenCalled();
   });
 });
+
+// ────────────────────────────────────────────────────────────────
+// Public surface (CG-0MX2535IU000REMI)
+// ────────────────────────────────────────────────────────────────
+
+import type * as UiNamespace from '../../src/ui';
+
+/**
+ * Why the surface is asserted against the **deep path**, not the barrel.
+ *
+ * The `@ui` barrel (`src/ui/index.ts`) is Phaser-bearing by design (it
+ * re-exports `CardGameScene extends Phaser.Scene`), so evaluating it in a
+ * Node unit environment crashes with `ReferenceError: window is not defined`
+ * (verified during CG-0MX2535IU000REMI). It is therefore not runtime-importable
+ * from the unit project; nor is `ContextMenu` itself a node-safe-manifest entry
+ * (CG-0MVS9HBN3009HIQN) — the static prebuild gate would prove it Phaser-bearing
+ * via `./Tooltip`'s Phaser value import, see the module doc. Headless Node
+ * consumers use the deep path `src/ui/ContextMenu`, exactly as
+ * `tests/ui/TooltipManager.test.ts` imports `src/ui/Tooltip`.
+ *
+ * The barrel's re-export of these seven names is therefore asserted at the
+ * **type** level below: `import type * as UiNamespace from '../../src/ui'` is
+ * erased at runtime (no Phaser evaluation), while `npm run build`'s
+ * `tsc --noEmit` typechecks the whole `tests/` tree — so a barrel re-export
+ * that is renamed, removed or retyped fails the build right here.
+ */
+export type ContextMenuBarrelSurface = {
+  readonly ContextMenuView: UiNamespace.ContextMenuView;
+  readonly ContextMenuSceneController: UiNamespace.ContextMenuSceneController;
+  readonly suppressCanvasContextMenu: typeof UiNamespace.suppressCanvasContextMenu;
+  readonly computeContextMenuPosition: typeof UiNamespace.computeContextMenuPosition;
+  readonly ContextMenuAction: UiNamespace.ContextMenuAction;
+  readonly ContextMenuRequest: UiNamespace.ContextMenuRequest;
+  readonly ContextMenuViewContent: UiNamespace.ContextMenuViewContent;
+};
+
+/** The deep-module surface; mutual assignability with the barrel is tsc-enforced. */
+type ContextMenuDeepSurface = {
+  readonly ContextMenuView: ContextMenuView;
+  readonly ContextMenuSceneController: ContextMenuSceneController;
+  readonly suppressCanvasContextMenu: typeof suppressCanvasContextMenu;
+  readonly computeContextMenuPosition: typeof computeContextMenuPosition;
+  readonly ContextMenuAction: ContextMenuAction;
+  readonly ContextMenuRequest: ContextMenuRequest;
+  readonly ContextMenuViewContent: ContextMenuViewContent;
+};
+
+/**
+ * The barrel↔deep alignment probe.
+ *
+ * Exported (rather than module-local) so the tsc check can never be retired
+ * by `noUnusedLocals`: `npm run build` rejects this assignment if the two
+ * surfaces ever disagree. Its runtime value is trivially null — the gate is
+ * compilation, not execution.
+ */
+export const contextMenuBarrelSurfaceAligned: ContextMenuBarrelSurface =
+  null as unknown as ContextMenuDeepSurface;
+
+describe('ContextMenu public surface', () => {
+  it('exports the four values the @ui barrel re-exports, as functions', () => {
+    // Runtime half of the surface assertion: the deep module (the path Node
+    // consumers must import) exports the four public values. The barrel half
+    // is the compile-time probe above — the barrel itself is Phaser-bearing
+    // and cannot be evaluated in this Node environment.
+    expect(typeof ContextMenuView).toBe('function');
+    expect(typeof ContextMenuSceneController).toBe('function');
+    expect(typeof suppressCanvasContextMenu).toBe('function');
+    expect(typeof computeContextMenuPosition).toBe('function');
+    // Executed so the alignment probe participates in this spec's module.
+    expect(contextMenuBarrelSurfaceAligned).toBe(null);
+  });
+});

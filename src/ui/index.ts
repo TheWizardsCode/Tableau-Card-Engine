@@ -312,6 +312,21 @@ export type {
   TooltipPosition,
   ViewportTooltipPositionOptions,
 } from './Tooltip';
+
+// Shared right-click context menu (DOM overlay + scene-lifecycle controller).
+// The barrel is Phaser-bearing as a whole; Node unit specs import the deep
+// path (`src/ui/ContextMenu`) — see the module doc's node-safety note.
+export {
+  ContextMenuView,
+  ContextMenuSceneController,
+  suppressCanvasContextMenu,
+  computeContextMenuPosition,
+} from './ContextMenu';
+export type {
+  ContextMenuAction,
+  ContextMenuRequest,
+  ContextMenuViewContent,
+} from './ContextMenu';
 export type {
   ExtraToggleConfig,
   SettingsPanelConfig,

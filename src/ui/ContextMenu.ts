@@ -29,6 +29,17 @@
  * everything down on scene shutdown. Every layer is host-neutral: a game can
  * use any of them without the module learning game vocabulary.
  *
+ * **Node safety.** `src/ui/ContextMenu` is deliberately **not** listed in
+ * `src/ui/node-safe-modules.ts` (CG-0MVS9HBN3009HIQN): the module's graph
+ * reaches `./Tooltip`, whose `import Phaser from 'phaser'` is a **value**
+ * import, so the static prebuild gate (`npm run check:ui-node-surface`) would
+ * prove this module Phaser-bearing. Headless Node specs therefore import the
+ * deep path `src/ui/ContextMenu` — exactly as `tests/ui/TooltipManager.test.ts`
+ * imports `src/ui/Tooltip` — and `npm run build` stays green with the manifest
+ * unchanged. At runtime the bundler elides that phaser import (it is used only
+ * in type positions in `Tooltip.ts`), which is why the deep path itself loads
+ * cleanly in a plain Node unit environment.
+ *
  * @module src/ui/ContextMenu
  */
 

@@ -5426,6 +5426,77 @@ Tests advance a fake clock (unit) or the real Phaser clock via `scene.time.preUp
 
 **Guards.** In non-DOM environments (`document`/`window` undefined) the manager stays inert; when the canvas bounding rect cannot be read it hides, and when viewport dimensions are unavailable it falls back to the legacy unclamped placement. `pointer-events: none`, the maximum `z-index` and reduced-motion behaviour are preserved. A tooltip larger than the viewport or canvas cannot fit — it is pinned to the margin and partial visibility is accepted.
 
+> For a right-click menu that shares the tooltip's placement maths and visual language (and dismisses the tooltip when it opens), see [Context Menu](#context-menu).
+
+### Context Menu
+
+The shared right-click context menu (`src/ui/ContextMenu.ts`) paints a themed DOM overlay at the pointer holding **detail lines and an ordered action list as plain data**, and hands the chosen action back through a callback. It is the secondary-button sibling of the [Tooltip Manager](#tooltip-manager): it reuses the tooltip's flip-and-clamp placement maths together with its visual language, supersedes the hover tooltip when it opens, and closes on every path a transient overlay must close on.
+
+**The engine owns the painting, placement/focus, dismissal and teardown; the game owns what the menu says and what its entries do.** This "content and verbs stay in the game" split is the module's whole boundary:
+
+| The component owns | Stays in the game (host) |
+|---|---|
+| Painting the detail lines and actions it is handed, in order, with no filtering or reordering | Which actions exist for the pressed target (and the ordered list) |
+| Placing the menu **at the pointer**, flipped and clamped into the viewport (the tooltip's position maths, zero offset — the menu opens at the cursor, unlike a hover tooltip's 10 px gap) | What an action does when chosen — the engine never resolves or executes an action |
+| Focus and dismissal: Escape (consumed, so a global Escape toggle cannot fire on top), an outside left/right click, window blur, a hidden document, and an explicit `dismiss()` | Detail-line composition — what the lines say about the target |
+| Native `contextmenu` suppression, **scoped to the canvas element only** (`suppressCanvasContextMenu`) | Target resolution — the host's identity for what was pressed (a card, a slot), carried on the request |
+| Retaining the event-time request so a chosen action targets the pressed entity, and dropping it on every close | Dispatch data — recovered by keying off the `id` the host supplied (its own subtype may carry richer fields) |
+| Teardown on scene shutdown (`destroy()` leaves no node, listener or retained request behind) | |
+
+**Wiring.** Construct the controller once for the scene's lifetime (the controller owns the view, the canvas suppression and the request bookkeeping); on a secondary-button press build the content and `show()` it; call `dismiss()` from the repaint path; call `destroy()` in scene shutdown:
+
+```typescript
+import {
+  ContextMenuSceneController,
+  suppressCanvasContextMenu,
+  type ContextMenuAction,
+  type ContextMenuRequest,
+  type ContextMenuViewContent,
+} from '@ui';
+
+// One controller per scene, created alongside the tooltip.
+this.contextMenu = new ContextMenuSceneController({
+  dismissTooltip: () => this.cardTooltip?.dismiss(),  // opening supersedes the hover overlay
+  onAction: (action) => this.handleMenuAction(action), // host dispatch, keyed off action.id
+});
+this.contextMenu.attach(this.game.canvas);             // native menu off on the canvas only
+
+// Secondary-button press (canvas `pointerdown` with button 2 / `contextmenu`):
+const content: ContextMenuViewContent = {
+  detailLines: [`${card.name} — ${card.cost}g`],      // the host composes the detail
+  actions: [
+    { id: 'inspect', label: 'Inspect' },
+    { id: 'compare', label: 'Compare…', enabled: false, reason: 'No second card' },
+  ],
+};
+this.contextMenu.show({ content, screenX: pointer.x, screenY: pointer.y, target: card });
+
+// Repaint path (e.g. from refreshAll): a board repaint always closes an open menu.
+this.contextMenu.dismiss();
+
+// Scene shutdown: no DOM node, listener or retained request survives.
+this.contextMenu.destroy();
+```
+
+The controller performs no rule evaluation — `onAction` receives the full action descriptor and the host routes by the `id` it supplied; an action that can never apply is simply absent from the list (or carried with `enabled: false` and a `reason` shown beside it).
+
+**Dismissal paths.** The menu closes on an explicit `dismiss()` (repaint, stale target), an outside left/right `pointerdown`, `Escape` (consumed: propagation is stopped so the engine's window-level Settings toggle cannot also fire), the window losing focus (`blur`), a hidden document, and after an action is chosen. Every dismissal — controller or view — drops the retained request (a stale action can never dispatch after the menu is gone) and re-invokes `dismissTooltip`, so no pending hover dwell survives. `destroy()` is scene teardown, **not** a dismissal: the tooltip hook is not invoked.
+
+**Theming.** The view merges a partial `theme` over `DEFAULT_CONTEXT_MENU_THEME`, plus `className`/`classNames` CSS hooks. The defaults deliberately mirror the DOM tooltip's visual language — the same `rgba(0,0,0,0.88)` background family, `#ffffff` text, `6px 8px` padding, `6px` radius, `FONT_FAMILY`, `12px` type, `320px` cap and maximum z-index — plus entry styling from the reference implementation, so a menu and a tooltip read as one surface. Theming lives on `ContextMenuView` construction, so a themed menu is built directly (the controller is the default-theme convenience seam that wires suppression, dismissal and request bookkeeping for you):
+
+```typescript
+import { ContextMenuView, suppressCanvasContextMenu } from '@ui';
+
+const menu = new ContextMenuView({
+  onAction: (id, action) => this.handleMenuAction(action),
+  className: 'card-menu',                     // CSS hook on the root node
+  theme: { background: '#1e1e1e', maxWidth: '360px' },  // partial override
+});
+const release = suppressCanvasContextMenu(this.game.canvas);
+```
+
+**Headless testability.** The whole lifecycle is unit-testable in a plain Node environment — no Phaser scene required. The view and controller accept injected `document`/`window` (defaulting to `globalThis`) and degrade to a total no-op when no document exists, exactly like the `TooltipManager` spec. Because the module's graph reaches `./Tooltip`'s Phaser value import, Node specs import the deep path `src/ui/ContextMenu` (the `@ui` barrel itself is Phaser-bearing) — the same precedent `tests/ui/TooltipManager.test.ts` sets for `src/ui/Tooltip`. See `tests/ui/ContextMenu.test.ts` and the Gym's `GymContextMenuScene` (with its browser spec `tests/gym/GymContextMenu.browser.test.ts`) for complete examples of the boundary in use.
+
 ### Resource HUD (`ResourceHud`)
 
 `ResourceHud` (`src/ui/ResourceHud.ts`, exported from the `@ui` barrel) renders a
