@@ -1,9 +1,17 @@
-import { describe, it, expect } from 'vitest';
-import { computeContextMenuPosition } from '../../src/ui/ContextMenu';
+import { describe, it, expect, vi } from 'vitest';
+import {
+  computeContextMenuPosition,
+  DEFAULT_CONTEXT_MENU_THEME,
+  ContextMenuView,
+  type ContextMenuAction,
+  type ContextMenuTheme,
+  type ContextMenuViewContent,
+} from '../../src/ui/ContextMenu';
 import {
   computeViewportTooltipPosition,
   TOOLTIP_BOUNDS_MARGIN,
 } from '../../src/ui/Tooltip';
+import { FONT_FAMILY } from '../../src/ui/constants';
 
 /** Shared fixture: an 800 x 600 viewport with a 120 x 80 menu. */
 const VIEWPORT = { viewportWidth: 800, viewportHeight: 600 };
@@ -134,5 +142,613 @@ describe('computeContextMenuPosition', () => {
         screenY: 300,
       }),
     ).toEqual({ x: TOOLTIP_BOUNDS_MARGIN, y: TOOLTIP_BOUNDS_MARGIN });
+  });
+});
+
+// ── ContextMenuView with injectable theme (CG-0MX252YCV000DRLA) ────────
+
+interface StoredListener {
+  handler: (event: any) => void;
+  capture: boolean;
+}
+
+/** A minimal fake `EventTarget` surface (document / window / element sides). */
+function makeEventTarget(host: {
+  _listeners: Record<string, StoredListener[]>;
+  disabled?: boolean;
+}) {
+  return {
+    addEventListener(
+      type: string,
+      handler: (event: any) => void,
+      capture?: boolean,
+    ): void {
+      (host._listeners[type] ??= []).push({ handler, capture: Boolean(capture) });
+    },
+    removeEventListener(type: string, handler: (event: any) => void): void {
+      host._listeners[type] = (host._listeners[type] ?? []).filter(
+        (l) => l.handler !== handler,
+      );
+    },
+    emit(type: string, event: unknown): void {
+      // A disabled element is inert exactly like a real `<button disabled>`:
+      // activation events (click/keydown) never reach it.
+      if (host.disabled && (type === 'click' || type === 'keydown')) return;
+      for (const { handler } of [...(host._listeners[type] ?? [])]) handler(event);
+    },
+  };
+}
+
+/** A bare fake DOM node: style object, tree links, attributes and events. */
+function makeFakeNode(tag: string): any {
+  const node: any = {
+    tag,
+    style: {} as Record<string, string>,
+    textContent: '',
+    disabled: false,
+    tabIndex: -1,
+    className: '',
+    attributes: {} as Record<string, string>,
+    parentNode: null as any,
+    children: [] as any[],
+    offsetWidth: 0,
+    offsetHeight: 0,
+    _listeners: {} as Record<string, StoredListener[]>,
+  };
+  Object.assign(node, makeEventTarget(node));
+  node.appendChild = (child: any): void => {
+    if (child.parentNode) {
+      child.parentNode.children = child.parentNode.children.filter(
+        (c: any) => c !== child,
+      );
+    }
+    child.parentNode = node;
+    node.children.push(child);
+  };
+  node.insertBefore = (child: any, ref: any): void => {
+    if (child.parentNode) {
+      child.parentNode.children = child.parentNode.children.filter(
+        (c: any) => c !== child,
+      );
+    }
+    child.parentNode = node;
+    const index = ref ? node.children.indexOf(ref) : -1;
+    if (index >= 0) node.children.splice(index, 0, child);
+    else node.children.push(child);
+  };
+  Object.defineProperty(node, 'firstChild', {
+    get(): any {
+      return node.children[0] ?? null;
+    },
+    configurable: true,
+  });
+  node.remove = (): void => {
+    if (node.parentNode) {
+      node.parentNode.children = node.parentNode.children.filter(
+        (c: any) => c !== node,
+      );
+    }
+    node.parentNode = null;
+  };
+  node.contains = (other: any): boolean => {
+    let current = other;
+    while (current) {
+      if (current === node) return true;
+      current = current.parentNode;
+    }
+    return false;
+  };
+  node.setAttribute = (key: string, value: string): void => {
+    node.attributes[key] = value;
+  };
+  node.getAttribute = (key: string): string | null => node.attributes[key] ?? null;
+  return node;
+}
+
+/** A fake `document` with `createElement`, a `body` and listenable events. */
+function makeFakeDocument(): any {
+  const body = makeFakeNode('body');
+  const doc: any = {
+    body,
+    hidden: false,
+    created: [] as any[],
+    _listeners: {} as Record<string, StoredListener[]>,
+  };
+  doc.createElement = (tag: string): any => {
+    const node = makeFakeNode(tag);
+    doc.created.push(node);
+    return node;
+  };
+  Object.assign(doc, makeEventTarget(doc));
+  return doc;
+}
+
+/** A fake `window` with a measurable viewport and listenable events. */
+function makeFakeWindow(innerWidth = 800, innerHeight = 600): any {
+  const win: any = {
+    innerWidth,
+    innerHeight,
+    _listeners: {} as Record<string, StoredListener[]>,
+  };
+  Object.assign(win, makeEventTarget(win));
+  return win;
+}
+
+/** Shared fixture content: two detail lines and two actions. */
+const CONTENT: ContextMenuViewContent = {
+  detailLines: ['Ace of Spades', 'Rank 1 · red'],
+  actions: [
+    { id: 'inspect', label: 'Inspect' },
+    { id: 'discard', label: 'Discard', enabled: false, reason: 'not your turn' },
+  ],
+};
+
+interface ViewHarness {
+  doc: any;
+  win: any;
+  root: any;
+  view: ContextMenuView;
+  onAction: ReturnType<typeof vi.fn>;
+  onDismiss: ReturnType<typeof vi.fn>;
+  calls: string[];
+  /** The actions container — always the root's last child. */
+  actionsNode(): any;
+  entries(): any[];
+  detailNode(): any;
+}
+
+function makeHarness(options: {
+  viewOptions?: Omit<
+    ConstructorParameters<typeof ContextMenuView>[0],
+    'onAction' | 'onDismiss' | 'document' | 'window'
+  >;
+} = {}): ViewHarness {
+  const doc = makeFakeDocument();
+  const win = makeFakeWindow();
+  const calls: string[] = [];
+  const onAction = vi.fn((_actionId: string, _action: ContextMenuAction) => {
+    calls.push('action');
+  });
+  const onDismiss = vi.fn(() => {
+    calls.push('dismiss');
+  });
+  const view = new ContextMenuView({
+    onAction,
+    onDismiss,
+    document: doc,
+    window: win,
+    ...options.viewOptions,
+  });
+  const root = doc.body.children[0];
+  return {
+    doc,
+    win,
+    root,
+    view,
+    onAction,
+    onDismiss,
+    calls,
+    actionsNode: () => root.children[root.children.length - 1],
+    entries: () => root.children[root.children.length - 1].children,
+    detailNode: () => doc.created[1],
+  };
+}
+
+/** The paint values the view writes vs the structural layout keys it owns. */
+const STRUCTURAL_STYLE_KEYS = new Set([
+  'position',
+  'display',
+  'left',
+  'top',
+  'flexDirection',
+  'whiteSpace',
+  'textAlign',
+  'cursor',
+]);
+
+/** Assert every non-structural inline style value came from `theme`. */
+function collectPaintedNodes(root: any): any[] {
+  const out: any[] = [];
+  const walk = (node: any): void => {
+    out.push(node);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(root);
+  return out;
+}
+
+function expectNoPaintOutsideTheme(nodes: any[], theme: ContextMenuTheme): void {
+  const themeValues = new Set(Object.values(theme));
+  for (const node of nodes) {
+    for (const key of Object.keys(node.style)) {
+      const value = node.style[key] as string | undefined;
+      if (!value || STRUCTURAL_STYLE_KEYS.has(key)) continue;
+      expect(themeValues.has(value)).toBe(true);
+    }
+  }
+}
+
+describe('ContextMenuView', () => {
+  it('constructs a hidden root menu node with role and a default aria-label', () => {
+    const h = makeHarness();
+
+    expect(h.root).toBeDefined();
+    expect(h.root.style.display).toBe('none');
+    expect(h.root.getAttribute('role')).toBe('menu');
+    expect(h.root.getAttribute('aria-label')).toBe('Actions');
+    expect(h.view.isOpen).toBe(false);
+  });
+
+  it('keeps a host-supplied aria-label instead of default copy', () => {
+    const h = makeHarness({ viewOptions: { ariaLabel: 'Card actions' } });
+    expect(h.root.getAttribute('aria-label')).toBe('Card actions');
+  });
+
+  it('paints detail lines and ordered focusable entries and shows at the pointer', () => {
+    const h = makeHarness();
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
+
+    h.view.show(CONTENT, 100, 100);
+
+    expect(h.view.isOpen).toBe(true);
+    expect(h.root.style.display).toBe('block');
+    expect(h.root.style.position).toBe('fixed');
+    // Clamped to the pointer when it fits (zero offset — the menu opens at the
+    // cursor, unlike a hover tooltip's 10 px gap).
+    expect(h.root.style.left).toBe('100px');
+    expect(h.root.style.top).toBe('100px');
+
+    const detail = h.detailNode();
+    expect(detail.textContent).toBe('Ace of Spades\nRank 1 · red');
+
+    const entries = h.entries();
+    expect(entries).toHaveLength(2);
+    expect(entries[0].textContent).toBe('Inspect');
+    expect(entries[0].getAttribute('role')).toBe('menuitem');
+    expect(entries[0].tabIndex).toBe(0);
+    expect(entries[0].disabled).toBe(false);
+    expect(entries[1].textContent).toBe('Discard');
+    expect(entries[1].disabled).toBe(true);
+  });
+
+  it('repaints the same node in place when show() is called while open', () => {
+    const h = makeHarness();
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
+
+    h.view.show(CONTENT, 100, 100);
+    const firstRoot = h.doc.body.children[0];
+
+    h.view.show(
+      { detailLines: ['Queen of Hearts'], actions: [{ id: 'play', label: 'Play' }] },
+      200,
+      200,
+    );
+
+    expect(h.doc.body.children).toHaveLength(1);
+    expect(h.doc.body.children[0]).toBe(firstRoot);
+    expect(firstRoot.children).toHaveLength(2); // detail + actions, repainted
+    expect(h.detailNode().textContent).toBe('Queen of Hearts');
+    expect(h.entries().map((e: any) => e.textContent)).toEqual(['Play']);
+    expect(h.view.isOpen).toBe(true);
+  });
+
+  it('clamps the menu fully inside the viewport at the bottom-right edge', () => {
+    const h = makeHarness();
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
+
+    h.view.show(CONTENT, 1000, 1000);
+
+    // Flipped above/left and clamped to the 4 px margin: x = 800-120-4, y = 600-80-4.
+    expect(h.root.style.left).toBe('676px');
+    expect(h.root.style.top).toBe('516px');
+  });
+
+  it('falls back to the raw pointer when the window reports no viewport', () => {
+    const h = makeHarness();
+    h.win.innerWidth = 0;
+    h.win.innerHeight = 0;
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
+
+    h.view.show(CONTENT, 1000, 1000);
+    expect(h.root.style.left).toBe('1000px');
+    expect(h.root.style.top).toBe('1000px');
+  });
+
+  it('paints no detail block for empty detailLines and no entries for an empty action list', () => {
+    const h = makeHarness();
+
+    h.view.show({ detailLines: [], actions: [] }, 10, 10);
+
+    expect(h.view.isOpen).toBe(true);
+    // The detail block is not painted at all, and no entry buttons exist.
+    expect(h.root.children).toHaveLength(1);
+    expect(h.actionsNode().children).toHaveLength(0);
+  });
+
+  it('chooses on mouse click with preventDefault, action before dismissal', () => {
+    const h = makeHarness();
+    h.view.show(CONTENT, 10, 10);
+    const preventDefault = vi.fn();
+
+    h.entries()[0].emit('click', { preventDefault });
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(h.onAction).toHaveBeenCalledTimes(1);
+    expect(h.onAction).toHaveBeenCalledWith('inspect', CONTENT.actions[0]);
+    // The choice callback runs before the dismissal hook.
+    expect(h.calls).toEqual(['action', 'dismiss']);
+    expect(h.view.isOpen).toBe(false);
+    expect(h.root.style.display).toBe('none');
+  });
+
+  it('chooses on keyboard Enter and Space with preventDefault', () => {
+    const h = makeHarness();
+    h.view.show(CONTENT, 10, 10);
+
+    const enter = vi.fn();
+    h.entries()[0].emit('keydown', { key: 'Enter', preventDefault: enter });
+    expect(enter).toHaveBeenCalledTimes(1);
+    expect(h.onAction).toHaveBeenCalledWith('inspect', CONTENT.actions[0]);
+    expect(h.view.isOpen).toBe(false);
+
+    h.view.show({ detailLines: [], actions: [{ id: 'again', label: 'Again' }] }, 10, 10);
+    const space = vi.fn();
+    h.entries()[0].emit('keydown', { key: ' ', preventDefault: space });
+    expect(space).toHaveBeenCalledTimes(1);
+    expect(h.onAction).toHaveBeenLastCalledWith('again', { id: 'again', label: 'Again' });
+    expect(h.view.isOpen).toBe(false);
+  });
+
+  it('does not choose a disabled entry (browser-inert, like a real disabled button)', () => {
+    const h = makeHarness();
+    h.view.show(CONTENT, 10, 10);
+    const entry = h.entries()[1];
+
+    expect(entry.disabled).toBe(true);
+    entry.emit('click', { preventDefault: vi.fn() });
+    entry.emit('keydown', { key: 'Enter', preventDefault: vi.fn() });
+
+    expect(h.onAction).not.toHaveBeenCalled();
+    expect(h.view.isOpen).toBe(true);
+  });
+
+  it('dismisses on Escape, consuming the event so a global handler cannot fire', () => {
+    const h = makeHarness();
+    h.view.show(CONTENT, 10, 10);
+    const stopPropagation = vi.fn();
+
+    h.doc.emit('keydown', { key: 'Escape', stopPropagation });
+
+    expect(stopPropagation).toHaveBeenCalledTimes(1);
+    expect(h.view.isOpen).toBe(false);
+    expect(h.onDismiss).toHaveBeenCalledTimes(1);
+    expect(h.root.style.display).toBe('none');
+  });
+
+  it('dismisses on any pointerdown outside the menu but not inside it', () => {
+    const h = makeHarness();
+    h.view.show(CONTENT, 10, 10);
+
+    const outside = makeFakeNode('div');
+    h.doc.emit('pointerdown', { target: outside });
+    expect(h.view.isOpen).toBe(false);
+    expect(h.onDismiss).toHaveBeenCalledTimes(1);
+
+    // Repaint, then a press on an entry keeps the menu open (the entry's own
+    // click handler is the pick path, not the outside-press path).
+    h.view.show(CONTENT, 10, 10);
+    h.doc.emit('pointerdown', { target: h.entries()[0] });
+    expect(h.view.isOpen).toBe(true);
+    expect(h.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('dismisses on window blur', () => {
+    const h = makeHarness();
+    h.view.show(CONTENT, 10, 10);
+
+    h.win.emit('blur', {});
+
+    expect(h.view.isOpen).toBe(false);
+    expect(h.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('dismisses only when the document becomes hidden on visibilitychange', () => {
+    const h = makeHarness();
+    h.view.show(CONTENT, 10, 10);
+
+    h.doc.hidden = false;
+    h.doc.emit('visibilitychange', {});
+    expect(h.view.isOpen).toBe(true);
+
+    h.doc.hidden = true;
+    h.doc.emit('visibilitychange', {});
+    expect(h.view.isOpen).toBe(false);
+    expect(h.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('dismiss() is idempotent and invokes onDismiss exactly once per dismissal', () => {
+    const h = makeHarness();
+    h.view.show(CONTENT, 10, 10);
+
+    h.view.dismiss();
+    h.view.dismiss();
+
+    expect(h.onDismiss).toHaveBeenCalledTimes(1);
+    expect(h.view.isOpen).toBe(false);
+    expect(h.root.style.display).toBe('none');
+  });
+
+  it('every dismissal path calls the onDismiss hook, while destroy() does not', () => {
+    const h = makeHarness();
+    h.view.show(CONTENT, 10, 10);
+
+    h.view.destroy();
+    expect(h.onDismiss).not.toHaveBeenCalled();
+    expect(h.view.isOpen).toBe(false);
+  });
+
+  it('destroy() removes the root, the entries and every registered listener', () => {
+    const h = makeHarness();
+    h.view.show(CONTENT, 10, 10);
+
+    h.view.destroy();
+
+    // Root and entries are gone from the tree.
+    expect(h.root.parentNode).toBeNull();
+    expect(h.doc.body.children).toHaveLength(0);
+    expect(h.entries().every((e: any) => e.parentNode === null)).toBe(true);
+
+    // No registered listener survives: firing each path does nothing.
+    h.doc.emit('pointerdown', { target: makeFakeNode('div') });
+    h.doc.emit('keydown', { key: 'Escape' });
+    h.doc.emit('visibilitychange', {});
+    h.win.emit('blur', {});
+    h.view.dismiss();
+    expect(h.onDismiss).not.toHaveBeenCalled();
+    expect(h.onAction).not.toHaveBeenCalled();
+  });
+
+  it('destroy() is idempotent', () => {
+    const h = makeHarness();
+    h.view.destroy();
+    expect(() => h.view.destroy()).not.toThrow();
+    expect(h.view.isOpen).toBe(false);
+  });
+
+  it('show() is a total no-op on a destroyed view', () => {
+    const h = makeHarness();
+    h.view.destroy();
+
+    expect(() => h.view.show(CONTENT, 10, 10)).not.toThrow();
+    expect(h.view.isOpen).toBe(false);
+    expect(h.doc.body.children).toHaveLength(0);
+    expect(h.onAction).not.toHaveBeenCalled();
+  });
+
+  it('degrades to a total no-op when no document exists', () => {
+    const view = new ContextMenuView({ onAction: vi.fn(), document: null, window: null });
+
+    expect(view.isOpen).toBe(false);
+    expect(() => view.show(CONTENT, 10, 10)).not.toThrow();
+    expect(() => view.dismiss()).not.toThrow();
+    expect(() => view.destroy()).not.toThrow();
+    expect(view.isOpen).toBe(false);
+  });
+
+  it('defaults to globalThis.document when none is injected', () => {
+    const originalDocument = (globalThis as any).document;
+    (globalThis as any).document = makeFakeDocument();
+    try {
+      const view = new ContextMenuView({
+        onAction: vi.fn(),
+        window: makeFakeWindow(),
+      });
+      expect(view.isOpen).toBe(false);
+      expect(() => view.destroy()).not.toThrow();
+    } finally {
+      (globalThis as any).document = originalDocument;
+    }
+  });
+});
+
+describe('ContextMenu theme', () => {
+  it('matches the tooltip visual language in the default theme', () => {
+    expect(DEFAULT_CONTEXT_MENU_THEME).toEqual({
+      background: 'rgba(0,0,0,0.88)',
+      color: '#ffffff',
+      padding: '6px 8px',
+      borderRadius: '6px',
+      fontFamily: FONT_FAMILY,
+      fontSize: '12px',
+      maxWidth: '320px',
+      zIndex: '2147483647',
+      boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
+      detailMarginBottom: '4px',
+      entryGap: '2px',
+      entryBackground: 'rgba(255,255,255,0.08)',
+      entryBorder: '1px solid rgba(255,255,255,0.2)',
+      entryBorderRadius: '4px',
+      entryPadding: '4px 8px',
+    });
+  });
+
+  it('applies the default theme out of the box (tooltip-family paints)', () => {
+    const h = makeHarness();
+    h.view.show(CONTENT, 10, 10);
+
+    expect(h.root.style.background).toBe('rgba(0,0,0,0.88)');
+    expect(h.root.style.color).toBe('#ffffff');
+    expect(h.root.style.padding).toBe('6px 8px');
+    expect(h.root.style.borderRadius).toBe('6px');
+    expect(h.root.style.fontFamily).toBe(FONT_FAMILY);
+    expect(h.root.style.fontSize).toBe('12px');
+    expect(h.root.style.maxWidth).toBe('320px');
+    expect(h.root.style.zIndex).toBe('2147483647');
+
+    const entry = h.entries()[0];
+    expect(entry.style.background).toBe('rgba(255,255,255,0.08)');
+    expect(entry.style.border).toBe('1px solid rgba(255,255,255,0.2)');
+    expect(entry.style.borderRadius).toBe('4px');
+    expect(entry.style.padding).toBe('4px 8px');
+  });
+
+  it('merges a host theme over the default (override wins, rest unchanged)', () => {
+    const h = makeHarness({
+      viewOptions: {
+        theme: { background: '#112233', padding: '10px' },
+      },
+    });
+
+    h.view.show(CONTENT, 10, 10);
+
+    expect(h.root.style.background).toBe('#112233');
+    expect(h.root.style.padding).toBe('10px');
+    expect(h.root.style.color).toBe('#ffffff'); // default survives
+    expect(h.root.style.borderRadius).toBe('6px');
+    expect(h.entries()[0].style.background).toBe('rgba(255,255,255,0.08)');
+  });
+
+  it('applies every paint value from the theme — no paint is hard-coded in the body', () => {
+    const sentinelTheme: ContextMenuTheme = {
+      background: 'SENTINEL_background',
+      color: 'SENTINEL_color',
+      padding: 'SENTINEL_padding',
+      borderRadius: 'SENTINEL_borderRadius',
+      fontFamily: 'SENTINEL_fontFamily',
+      fontSize: 'SENTINEL_fontSize',
+      maxWidth: 'SENTINEL_maxWidth',
+      zIndex: 'SENTINEL_zIndex',
+      boxShadow: 'SENTINEL_boxShadow',
+      detailMarginBottom: 'SENTINEL_detailMarginBottom',
+      entryGap: 'SENTINEL_entryGap',
+      entryBackground: 'SENTINEL_entryBackground',
+      entryBorder: 'SENTINEL_entryBorder',
+      entryBorderRadius: 'SENTINEL_entryBorderRadius',
+      entryPadding: 'SENTINEL_entryPadding',
+    };
+    const h = makeHarness({ viewOptions: { theme: sentinelTheme } });
+
+    h.view.show(CONTENT, 10, 10);
+
+    expectNoPaintOutsideTheme(collectPaintedNodes(h.root), sentinelTheme);
+  });
+
+  it('sets className / classNames hooks on the root and entries for CSS theming', () => {
+    const h = makeHarness({
+      viewOptions: {
+        className: 'tce-menu',
+        classNames: { root: 'tce-menu-root', entry: 'tce-menu-entry' },
+      },
+    });
+    h.view.show(CONTENT, 10, 10);
+
+    expect(h.root.className).toBe('tce-menu tce-menu-root');
+    for (const entry of h.entries()) {
+      expect(entry.className).toBe('tce-menu-entry');
+    }
   });
 });

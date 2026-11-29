@@ -18,9 +18,10 @@
  *   descriptor, and the host recovers it by keying its dispatch off the id it
  *   supplied.
  *
- * This first slice establishes the module's contract types and its pure
- * positioning, so the markup view and the scene-lifecycle controller can be
- * added on top without redefining either.
+ * This slice establishes the module's contract types, its pure positioning
+ * **and** the themed DOM overlay view that paints a menu at the pointer and
+ * routes a choice back, so the scene-lifecycle controller can be added on top
+ * without redefining any of them.
  *
  * @module src/ui/ContextMenu
  */
@@ -34,6 +35,7 @@ import {
   TOOLTIP_BOUNDS_MARGIN,
   type TooltipPosition,
 } from './Tooltip';
+import { FONT_FAMILY } from './constants';
 
 /**
  * One entry in a context menu, as data only.
@@ -150,4 +152,438 @@ export function computeContextMenuPosition(
     offsetY: 0,
     margin: options.margin ?? TOOLTIP_BOUNDS_MARGIN,
   });
+}
+
+/**
+ * Every paint value the context-menu view writes, as data.
+ *
+ * The view body applies **only** these fields — no colour, size or spacing
+ * literal survives outside the theme, so a host can restyle the menu with a
+ * partial override (or from CSS via the view's `className` hooks). The
+ * defaults mirror the DOM tooltip's visual language ({@link TooltipManager})
+ * — the same `rgba(0,0,0,0.88)` background family, `#ffffff` text, `6px 8px`
+ * padding, `6px` radius, `FONT_FAMILY`, `12px` type, `320px` cap and maximum
+ * z-index — plus the reference implementation's entry styling (`entry*`), so
+ * the menu and the tooltip read as one visual language.
+ */
+export interface ContextMenuTheme {
+  /** Pane background (the tooltip's `rgba(0,0,0,0.88)` family). */
+  readonly background: string;
+  /** Primary text colour (the tooltip's `#ffffff`). */
+  readonly color: string;
+  /** Pane padding (the tooltip's `6px 8px`). */
+  readonly padding: string;
+  /** Pane corner radius (the tooltip's `6px`). */
+  readonly borderRadius: string;
+  /** Font family, shared with the tooltip. */
+  readonly fontFamily: string;
+  /** Base font size (the tooltip's `12px`). */
+  readonly fontSize: string;
+  /** Maximum pane width before wrapping (the tooltip's `320px`). */
+  readonly maxWidth: string;
+  /** Layer z-index (maximum, so no engine layer can cover the menu). */
+  readonly zIndex: string;
+  /** Ambient shadow behind the pane (the reference's `0 4px 16px`). */
+  readonly boxShadow: string;
+  /** Detail-block bottom margin (the reference implementation's `4px`). */
+  readonly detailMarginBottom: string;
+  /** Gap between entry buttons (the reference implementation's `2px`). */
+  readonly entryGap: string;
+  /** Entry background (the reference's `rgba(255,255,255,0.08)`). */
+  readonly entryBackground: string;
+  /** Entry border (the reference's `1px solid rgba(255,255,255,0.2)`). */
+  readonly entryBorder: string;
+  /** Entry corner radius (the reference implementation's `4px`). */
+  readonly entryBorderRadius: string;
+  /** Entry padding (the reference implementation's `4px 8px`). */
+  readonly entryPadding: string;
+}
+
+/**
+ * The default context-menu paint values.
+ *
+ * A single constant carrying every paint value, matching the tooltip's visual
+ * language (tooltip-family background, text, padding, radius, font and cap)
+ * plus the reference implementation's entry background/border/padding. The
+ * view merges a host-supplied {@link ContextMenuViewOptions.theme} over this
+ * object — overrides win, everything else keeps the default.
+ */
+export const DEFAULT_CONTEXT_MENU_THEME: ContextMenuTheme = {
+  background: 'rgba(0,0,0,0.88)',
+  color: '#ffffff',
+  padding: '6px 8px',
+  borderRadius: '6px',
+  fontFamily: FONT_FAMILY,
+  fontSize: '12px',
+  maxWidth: '320px',
+  zIndex: '2147483647',
+  boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
+  detailMarginBottom: '4px',
+  entryGap: '2px',
+  entryBackground: 'rgba(255,255,255,0.08)',
+  entryBorder: '1px solid rgba(255,255,255,0.2)',
+  entryBorderRadius: '4px',
+  entryPadding: '4px 8px',
+};
+
+/**
+ * CSS class hooks for the view's nodes, so a host can theme from stylesheets.
+ *
+ * `root` is set on the menu pane; `entry` is set on every menuitem button.
+ * Both are additive — they never override inline paint values, but a
+ * stylesheet can style the class selectors with `!important` or specific
+ * declarations where the theme object is not the right tool.
+ */
+export interface ContextMenuClassNames {
+  /** Class(es) applied to the menu root node. */
+  readonly root?: string;
+  /** Class(es) applied to every entry (menuitem) node. */
+  readonly entry?: string;
+}
+
+/** Construction options for {@link ContextMenuView}. */
+export interface ContextMenuViewOptions {
+  /** Invoked with the stable id and full descriptor of the chosen action. */
+  readonly onAction: ContextMenuActionHandler;
+  /**
+   * Invoked on **every** dismissal, whichever path closed the menu.
+   *
+   * The host uses it to clear the bookkeeping the menu superseded (e.g. a
+   * pending tooltip). Not invoked by {@link ContextMenuView.destroy} — scene
+   * teardown hides everything with the rest of the session.
+   */
+  readonly onDismiss?: () => void;
+  /**
+   * Paint overrides merged over {@link DEFAULT_CONTEXT_MENU_THEME}
+   * (host values win; the rest keep the default).
+   */
+  readonly theme?: Partial<ContextMenuTheme>;
+  /** CSS class(es) on the menu root (CSS theming; see {@link ContextMenuClassNames}). */
+  readonly className?: string;
+  /** CSS class hooks for the root and/or entry nodes. */
+  readonly classNames?: ContextMenuClassNames;
+  /**
+   * Accessible label for the menu (default a neutral `Actions`).
+   *
+   * Host-specific copy belongs here — the view never invents game vocabulary.
+   */
+  readonly ariaLabel?: string;
+  /**
+   * The document the overlay lives in (defaults to `globalThis.document`).
+   *
+   * Injectable so the view is unit-testable in a bare Node environment and
+   * embeddable in a non-browser host; production callers leave it unset.
+   */
+  readonly document?: Document | null;
+  /**
+   * The window the overlay clamps against (defaults to `globalThis.window`).
+   *
+   * Injectable for the same reason as {@link ContextMenuViewOptions.document}.
+   */
+  readonly window?: Window | null;
+}
+
+/** A numeric pixel reading coerced to `0` when the DOM offers none. */
+function pixels(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * The DOM overlay that paints a {@link ContextMenuViewContent} at the pointer.
+ *
+ * One instance is owned by the scene for its lifetime (created alongside the
+ * tooltip, destroyed in scene teardown). It keeps a single hidden root node
+ * and a single set of global listeners; {@link show} repaints the root's
+ * children in place, and {@link destroy} removes the node and every listener
+ * it registered.
+ *
+ * **Dismissal is the view's job; host state is never touched.** The view holds
+ * no request, dispatches nothing itself and performs no rule evaluation — it
+ * paints exactly the lines and actions it is handed, hands a choice back
+ * through `onAction`, and closes itself on every path a menu must close on
+ * (Escape, a left/right click outside, window blur, a hidden document, or an
+ * explicit {@link dismiss}). It is constructed with injected `document`/
+ * `window` (defaulting to `globalThis`) and degrades to a total no-op when no
+ * document exists, so it is unit-testable headlessly, like the shared tooltip.
+ */
+export class ContextMenuView {
+  private readonly onAction: ContextMenuActionHandler;
+  private readonly onDismiss?: () => void;
+  private readonly theme: ContextMenuTheme;
+  private readonly entryClassName: string;
+  private readonly doc: Document | null;
+  private readonly win: Window | null;
+  private readonly root: HTMLElement | null;
+  private readonly detailNode: HTMLElement | null;
+  private readonly actionsNode: HTMLElement | null;
+  private actionNodes: HTMLButtonElement[] = [];
+  private open = false;
+  private destroyed = false;
+
+  private readonly handlePointerDown = (event: Event): void => {
+    // Any button (left or right) that lands outside the overlay dismisses it.
+    if (!this.open) return;
+    const target = event.target as Node | null;
+    if (this.root && target && this.root.contains(target)) return;
+    this.dismiss();
+  };
+
+  private readonly handleKeyDown = (event: Event): void => {
+    if (!this.open) return;
+    const keyboardEvent = event as KeyboardEvent & { stopPropagation?: () => void };
+    const key = keyboardEvent.key;
+    if (key === 'Escape' || key === 'Esc') {
+      // The open menu owns Escape: consume it so a global Escape toggle (the
+      // engine's Settings panel defaults to Escape) cannot open on top of the
+      // dismissal the player asked for. The view listens on `document`, ahead
+      // of the engine's window-level keyboard manager, so stopping propagation
+      // here keeps that manager from seeing this press.
+      keyboardEvent.stopPropagation?.();
+      this.dismiss();
+    }
+  };
+
+  private readonly handleWindowBlur = (): void => {
+    this.dismiss();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (this.doc?.hidden) this.dismiss();
+  };
+
+  constructor(options: ContextMenuViewOptions) {
+    this.onAction = options.onAction;
+    this.onDismiss = options.onDismiss;
+    this.theme = { ...DEFAULT_CONTEXT_MENU_THEME, ...options.theme };
+    this.entryClassName = options.classNames?.entry ?? '';
+    this.doc =
+      options.document ??
+      (globalThis as { document?: Document }).document ??
+      null;
+    this.win =
+      options.window ?? (globalThis as { window?: Window }).window ?? null;
+
+    if (!this.doc) {
+      this.root = null;
+      this.detailNode = null;
+      this.actionsNode = null;
+      return;
+    }
+
+    const root = this.doc.createElement('div');
+    root.setAttribute('role', 'menu');
+    root.setAttribute('aria-label', options.ariaLabel ?? 'Actions');
+    const rootClass = [options.className, options.classNames?.root]
+      .filter((c): c is string => Boolean(c))
+      .join(' ');
+    if (rootClass) root.className = rootClass;
+    root.style.position = 'fixed';
+    root.style.background = this.theme.background;
+    root.style.color = this.theme.color;
+    root.style.padding = this.theme.padding;
+    root.style.borderRadius = this.theme.borderRadius;
+    root.style.fontFamily = this.theme.fontFamily;
+    root.style.fontSize = this.theme.fontSize;
+    root.style.zIndex = this.theme.zIndex;
+    root.style.maxWidth = this.theme.maxWidth;
+    root.style.boxShadow = this.theme.boxShadow;
+    root.style.display = 'none';
+
+    const detailNode = this.doc.createElement('div');
+    detailNode.style.whiteSpace = 'pre-wrap';
+    detailNode.style.marginBottom = this.theme.detailMarginBottom;
+
+    const actionsNode = this.doc.createElement('div');
+    actionsNode.style.display = 'flex';
+    actionsNode.style.flexDirection = 'column';
+    actionsNode.style.gap = this.theme.entryGap;
+
+    root.appendChild(detailNode);
+    root.appendChild(actionsNode);
+    this.doc.body.appendChild(root);
+
+    this.root = root;
+    this.detailNode = detailNode;
+    this.actionsNode = actionsNode;
+
+    this.doc.addEventListener('pointerdown', this.handlePointerDown, true);
+    this.doc.addEventListener('keydown', this.handleKeyDown);
+    this.doc.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.win?.addEventListener('blur', this.handleWindowBlur);
+  }
+
+  /** Whether the overlay is currently painted. */
+  get isOpen(): boolean {
+    return this.open;
+  }
+
+  /**
+   * Paint `content` at the pointer and show it immediately.
+   *
+   * The overlay is measured and clamped into the viewport synchronously (no
+   * animation, no timer), so it is fully visible on the next paint. Calling
+   * `show` while open simply repaints the same node for the new content — the
+   * right-click-on-another-target path. A total no-op on a destroyed view.
+   *
+   * @param content The menu model to paint.
+   * @param screenX The pointer X in viewport (client) coordinates.
+   * @param screenY The pointer Y in viewport (client) coordinates.
+   */
+  show(content: ContextMenuViewContent, screenX: number, screenY: number): void {
+    if (this.destroyed || !this.root || !this.detailNode || !this.actionsNode) {
+      return;
+    }
+
+    this.paintDetail(content.detailLines);
+    this.replaceActions(content.actions);
+
+    // Display first: the clamp below measures the rendered size.
+    this.root.style.display = 'block';
+
+    const width = pixels(this.root.offsetWidth);
+    const height = pixels(this.root.offsetHeight);
+    const viewportWidth = pixels(this.win?.innerWidth);
+    const viewportHeight = pixels(this.win?.innerHeight);
+
+    let left = screenX;
+    let top = screenY;
+    if (viewportWidth > 0 && viewportHeight > 0) {
+      const position = computeContextMenuPosition({
+        screenX,
+        screenY,
+        menuWidth: width,
+        menuHeight: height,
+        viewportWidth,
+        viewportHeight,
+      });
+      left = position.x;
+      top = position.y;
+    }
+
+    this.root.style.left = `${Math.round(left)}px`;
+    this.root.style.top = `${Math.round(top)}px`;
+    this.open = true;
+  }
+
+  /**
+   * Hide the overlay without invoking the action callback.
+   *
+   * This is the single dismissal path for Escape, outside clicks, window
+   * blur/hidden **and** the state events the DOM cannot observe — a board
+   * repaint, the target card leaving play, or a presentation guard starting.
+   * It never changes host state: the caller owns that transition. Idempotent,
+   * and each actual dismissal invokes `onDismiss` exactly once (a no-op
+   * call — or {@link destroy} — does not).
+   */
+  dismiss(): void {
+    if (!this.open) return;
+    this.open = false;
+    if (this.root) this.root.style.display = 'none';
+    // One dismissal hook for every close path, so the caller can clear the
+    // tooltip bookkeeping that `show()` superseded.
+    this.onDismiss?.();
+  }
+
+  /**
+   * Remove the overlay and every listener it registered.
+   *
+   * Called from the scene's teardown, so no node or handler survives a scene
+   * switch, replay restart or shader/context rebuild. Idempotent, and **not**
+   * a dismissal — `onDismiss` is not invoked (teardown is not a close).
+   */
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.open = false;
+
+    if (this.doc) {
+      this.doc.removeEventListener('pointerdown', this.handlePointerDown, true);
+      this.doc.removeEventListener('keydown', this.handleKeyDown);
+      this.doc.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+    this.win?.removeEventListener('blur', this.handleWindowBlur);
+
+    for (const node of this.actionNodes) node.remove();
+    this.actionNodes = [];
+
+    if (this.root) this.root.remove();
+  }
+
+  /**
+   * Paint the detail block — or none at all when its lines are empty.
+   *
+   * The block is kept above the actions block regardless of paint history, so
+   * a repaint from empty never reorders the layout.
+   */
+  private paintDetail(lines: readonly string[]): void {
+    if (!this.root || !this.detailNode) return;
+    if (lines.length === 0) {
+      this.detailNode.textContent = '';
+      this.detailNode.remove();
+      return;
+    }
+    this.detailNode.textContent = lines.join('\n');
+    if (this.detailNode.parentNode !== this.root) {
+      this.root.insertBefore(
+        this.detailNode,
+        this.root.firstChild ?? null,
+      );
+    }
+  }
+
+  /** Rebuild the action entry buttons, in model order. */
+  private replaceActions(actions: readonly ContextMenuAction[]): void {
+    if (!this.doc || !this.actionsNode) return;
+    for (const node of this.actionNodes) node.remove();
+    this.actionNodes = [];
+
+    for (const action of actions) {
+      const button = this.doc.createElement('button') as HTMLButtonElement;
+      button.type = 'button';
+      button.setAttribute('role', 'menuitem');
+      button.tabIndex = 0;
+      button.textContent = action.label;
+      button.disabled = action.enabled === false;
+      if (this.entryClassName) button.className = this.entryClassName;
+      button.style.fontFamily = this.theme.fontFamily;
+      button.style.fontSize = this.theme.fontSize;
+      button.style.color = this.theme.color;
+      button.style.background = this.theme.entryBackground;
+      button.style.border = this.theme.entryBorder;
+      button.style.borderRadius = this.theme.entryBorderRadius;
+      button.style.padding = this.theme.entryPadding;
+      button.style.textAlign = 'left';
+      button.style.cursor = 'pointer';
+
+      // A mouse click chooses the action. Enter/Space are handled explicitly
+      // (and default-prevented) so a focused entry is keyboard-operable
+      // without the browser synthesising a second click.
+      button.addEventListener('click', (event: Event) => {
+        event.preventDefault();
+        this.choose(action);
+      });
+      button.addEventListener('keydown', (event: Event) => {
+        const key = (event as KeyboardEvent).key;
+        if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar') return;
+        event.preventDefault();
+        this.choose(action);
+      });
+
+      this.actionsNode.appendChild(button);
+      this.actionNodes.push(button);
+    }
+  }
+
+  /**
+   * Hand the chosen action to the caller, then close the menu.
+   *
+   * The action callback runs **before** the dismissal hook on purpose: the
+   * callback dispatches against the request that produced this menu (and may
+   * itself repaint, which dismisses the menu). Dismissing afterwards is
+   * idempotent and covers a refused action that repainted nothing.
+   */
+  private choose(action: ContextMenuAction): void {
+    this.onAction(action.id, action);
+    this.dismiss();
+  }
 }
