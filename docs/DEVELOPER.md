@@ -5438,7 +5438,7 @@ The shared right-click context menu (`src/ui/ContextMenu.ts`) paints a themed DO
 |---|---|
 | Painting the detail lines and actions it is handed, in order, with no filtering or reordering | Which actions exist for the pressed target (and the ordered list) |
 | Placing the menu **at the pointer**, flipped and clamped into the viewport (the tooltip's position maths, zero offset — the menu opens at the cursor, unlike a hover tooltip's 10 px gap) | What an action does when chosen — the engine never resolves or executes an action |
-| Focus and dismissal: Escape (consumed, so a global Escape toggle cannot fire on top), an outside left/right click, window blur, a hidden document, and an explicit `dismiss()` | Detail-line composition — what the lines say about the target |
+| Focus, keyboard and dismissal: focus moves into the menu on open; Arrow/Home/End/type-ahead navigate; Escape (consumed, so a global Escape toggle cannot fire on top), an outside left/right click, window blur, a hidden document, and an explicit `dismiss()`; focus returns to the invoker on every close | Detail-line composition — what the lines say about the target |
 | Native `contextmenu` suppression: **scoped to the canvas element only** (`suppressCanvasContextMenu`), plus the overlay's own root listener so a native right-click hitting the open menu cancels the browser menu (the browser fires `contextmenu` after `pointerdown`, hit-testing the freshly painted overlay) | Target resolution — the host's identity for what was pressed (a card, a slot), carried on the request |
 | Retaining the event-time request so a chosen action targets the pressed entity, and dropping it on every close | Dispatch data — recovered by keying off the `id` the host supplied (its own subtype may carry richer fields) |
 | Teardown on scene shutdown (`destroy()` leaves no node, listener or retained request behind) | |
@@ -5481,6 +5481,27 @@ this.contextMenu.destroy();
 The controller performs no rule evaluation — `onAction` receives the full action descriptor and the host routes by the `id` it supplied; an action that can never apply is simply absent from the list (or carried with `enabled: false` and a `reason` shown beside it).
 
 **Dismissal paths.** The menu closes on an explicit `dismiss()` (repaint, stale target), an outside left/right `pointerdown`, `Escape` (consumed: propagation is stopped so the engine's window-level Settings toggle cannot also fire), the window losing focus (`blur`), a hidden document, and after an action is chosen. Every dismissal — controller or view — drops the retained request (a stale action can never dispatch after the menu is gone) and re-invokes `dismissTooltip`, so no pending hover dwell survives. `destroy()` is scene teardown, **not** a dismissal: the tooltip hook is not invoked.
+
+**Keyboard model and ARIA.** The overlay is a WAI-ARIA `menu` (`role="menu"` with a host-supplied `aria-label`, default `Actions`) whose entries are `role="menuitem"` buttons. It is operable without a pointer:
+
+| Behaviour | Contract |
+|---|---|
+| Roving tabindex | Exactly one **enabled** entry carries `tabindex="0"`; every other entry (enabled or disabled) carries `tabindex="-1"`. The roving index follows focus. |
+| Disabled entries | Native `disabled` **and** `aria-disabled="true"`, so assistive technology announces "unavailable" and activation stays inert. They are skipped by the roving tabindex and by every keyboard move below. |
+| Description | The menu root carries `aria-describedby` pointing at the detail block, so the pressed target's detail is announced when focus enters the menu (the attribute is removed when no detail lines are painted). |
+| Optional trigger | A host may pass `anchor` (view and controller option). It is marked `aria-haspopup="menu"` with `aria-expanded` toggled `false`→`true` on open and back on close, and becomes the focus-restoration target. With no anchor (canvas-opened menus) neither attribute is emitted. |
+| Open focus | On open, focus moves to the first enabled entry (or to the menu root itself when every entry is disabled). Moving focus into `role="menu"` is the open announcement — there is no separate live region. |
+| `ArrowDown` / `ArrowUp` | Move to the next / previous enabled entry, wrapping at both ends. |
+| `Home` / `End` | Jump to the first / last enabled entry. |
+| Type-ahead | A printable letter (or digit) moves to the next enabled label with that prefix. The prefix accumulates across consecutive keys; when it matches nothing it restarts from the newly typed key, so pressing the same letter twice cycles to the next label starting with it and `d`, `i` reaches "Discard". There is deliberately **no timer**, so the behaviour is deterministic and clock-free in unit specs. |
+| `Enter` / `Space` | Activate the focused entry (as before). |
+| `Tab` | Leaves the menu for the next document tab stop — there is **no focus trap**, because a context menu is not a modal dialog. |
+| Close focus | **Every** dismissal path restores focus to the invoking element (the supplied `anchor`, else `document.activeElement` captured at open). A detached/inert invoker is skipped rather than throwing. `destroy()` restores nothing (teardown is not a close). |
+
+**Recorded WAI-ARIA divergences.** Two deliberate departures from the APG menu pattern are documented rather than hidden:
+
+1. **Disabled entries are skipped, not focusable.** The APG recommends keeping a disabled menu item focusable so AT users can discover it. This component skips disabled entries by roving tabindex and every keyboard move (they remain announced through `aria-disabled` when reached by other means), because a keyboard user should not have to arrow through actions they cannot take.
+2. **The detail block is not valid `role="menu"` content.** A menu may contain only menuitems, groups and separators, but the detail lines are a plain `div` inside the menu root. `aria-describedby` is the minimal association that keeps the visual structure; AT support for it varies, and moving the detail block outside the menu root (or wrapping the actions in an inner `role="menu"`) is a possible follow-up rather than part of this contract.
 
 **Theming.** The view merges a partial `theme` over `DEFAULT_CONTEXT_MENU_THEME`, plus `className`/`classNames` CSS hooks. The defaults deliberately mirror the DOM tooltip's visual language — the same `rgba(0,0,0,0.88)` background family, `#ffffff` text, `6px 8px` padding, `6px` radius, `FONT_FAMILY`, `12px` type, `320px` cap and maximum z-index — plus entry styling from the reference implementation, so a menu and a tooltip read as one surface. Theming lives on `ContextMenuView` construction, so a themed menu is built directly (the controller is the default-theme convenience seam that wires suppression, dismissal and request bookkeeping for you):
 

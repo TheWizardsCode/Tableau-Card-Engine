@@ -197,6 +197,7 @@ function makeFakeNode(tag: string): any {
     tag,
     style: {} as Record<string, string>,
     textContent: '',
+    id: '',
     disabled: false,
     tabIndex: -1,
     className: '',
@@ -205,6 +206,7 @@ function makeFakeNode(tag: string): any {
     children: [] as any[],
     offsetWidth: 0,
     offsetHeight: 0,
+    _ownerDocument: undefined as any,
     _listeners: {} as Record<string, StoredListener[]>,
   };
   Object.assign(node, makeEventTarget(node));
@@ -215,6 +217,9 @@ function makeFakeNode(tag: string): any {
       );
     }
     child.parentNode = node;
+    if (!child._ownerDocument && node._ownerDocument) {
+      child._ownerDocument = node._ownerDocument;
+    }
     node.children.push(child);
   };
   node.insertBefore = (child: any, ref: any): void => {
@@ -224,6 +229,9 @@ function makeFakeNode(tag: string): any {
       );
     }
     child.parentNode = node;
+    if (!child._ownerDocument && node._ownerDocument) {
+      child._ownerDocument = node._ownerDocument;
+    }
     const index = ref ? node.children.indexOf(ref) : -1;
     if (index >= 0) node.children.splice(index, 0, child);
     else node.children.push(child);
@@ -234,6 +242,33 @@ function makeFakeNode(tag: string): any {
     },
     configurable: true,
   });
+  // A node is connected when it (or an ancestor) is the owner document's body.
+  Object.defineProperty(node, 'isConnected', {
+    get(): boolean {
+      let current: any = node;
+      while (current) {
+        const owner = current._ownerDocument;
+        if (owner && owner.body === current) return true;
+        current = current.parentNode;
+      }
+      return false;
+    },
+    configurable: true,
+  });
+  // Real focusing: a disabled element cannot take focus, and focusing records
+  // the owner document's `activeElement` (what focus restoration reads). The
+  // owner document is resolved up the parent chain because children may be
+  // attached before their ancestor is linked into the document.
+  node.focus = (): void => {
+    if (node.disabled) return;
+    let current: any = node;
+    let owner: any;
+    while (current && !owner) {
+      owner = current._ownerDocument;
+      current = current.parentNode;
+    }
+    if (owner) owner.activeElement = node;
+  };
   node.remove = (): void => {
     if (node.parentNode) {
       node.parentNode.children = node.parentNode.children.filter(
@@ -253,6 +288,9 @@ function makeFakeNode(tag: string): any {
   node.setAttribute = (key: string, value: string): void => {
     node.attributes[key] = value;
   };
+  node.removeAttribute = (key: string): void => {
+    delete node.attributes[key];
+  };
   node.getAttribute = (key: string): string | null => node.attributes[key] ?? null;
   return node;
 }
@@ -266,6 +304,8 @@ function makeFakeDocument(): any {
     created: [] as any[],
     _listeners: {} as Record<string, StoredListener[]>,
   };
+  body._ownerDocument = doc;
+  doc.activeElement = body;
   doc.createElement = (tag: string): any => {
     const node = makeFakeNode(tag);
     doc.created.push(node);
@@ -748,6 +788,362 @@ describe('ContextMenuView', () => {
     } finally {
       (globalThis as any).document = originalDocument;
     }
+  });
+});
+
+// ── Extended accessibility: ARIA, keyboard model and focus (CG-0MX3TELSY0074SKV) ──
+
+/** Content with two enabled entries, one disabled entry and one more enabled. */
+const A11Y_CONTENT: ContextMenuViewContent = {
+  detailLines: ['Queen of Hearts', 'Rank 12 · red'],
+  actions: [
+    { id: 'inspect', label: 'Inspect' },
+    { id: 'compare', label: 'Compare' },
+    { id: 'discard', label: 'Discard', enabled: false, reason: 'locked' },
+    { id: 'draw', label: 'Draw' },
+  ],
+};
+
+/** All-enabled content for type-ahead navigation. */
+const TYPEAHEAD_CONTENT: ContextMenuViewContent = {
+  detailLines: [],
+  actions: [
+    { id: 'inspect', label: 'Inspect' },
+    { id: 'discard', label: 'Discard' },
+    { id: 'draw', label: 'Draw' },
+    { id: 'compare', label: 'Compare' },
+  ],
+};
+
+/** Fire a document-level keydown (the view's navigation listener). */
+function pressKey(doc: any, key: string): { preventDefault: ReturnType<typeof vi.fn> } {
+  const event = { key, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+  doc.emit('keydown', event);
+  return event;
+}
+
+/** Attach a fake element to the document body so it counts as connected. */
+function attachTrigger(doc: any, tag = 'button'): any {
+  const trigger = doc.createElement(tag);
+  doc.body.appendChild(trigger);
+  return trigger;
+}
+
+describe('ContextMenu extended accessibility (ARIA)', () => {
+  it('renders role="menu"/"menuitem" with exactly one roving tab stop', () => {
+    const h = makeHarness();
+    h.view.show(A11Y_CONTENT, 10, 10);
+
+    expect(h.root.getAttribute('role')).toBe('menu');
+    const entries = h.entries();
+    for (const entry of entries) expect(entry.getAttribute('role')).toBe('menuitem');
+
+    // Enabled entries: Inspect and Compare are enabled, Discard disabled, Draw enabled.
+    expect(entries.map((e: any) => e.tabIndex)).toEqual([0, -1, -1, -1]);
+    expect(entries.filter((e: any) => e.tabIndex === 0)).toHaveLength(1);
+  });
+
+  it('announces disabled entries with aria-disabled and keeps them out of the tab order', () => {
+    const h = makeHarness();
+    h.view.show(A11Y_CONTENT, 10, 10);
+
+    const disabled = h.entries()[2];
+    expect(disabled.disabled).toBe(true);
+    expect(disabled.getAttribute('aria-disabled')).toBe('true');
+    expect(disabled.tabIndex).toBe(-1);
+
+    // Enabled entries carry no aria-disabled (and stay focusable via roving).
+    expect(h.entries()[0].getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('associates the menu with its detail block via aria-describedby', () => {
+    const h = makeHarness();
+    h.view.show(A11Y_CONTENT, 10, 10);
+
+    const describedBy = h.root.getAttribute('aria-describedby');
+    expect(describedBy).toBeTruthy();
+    expect(h.detailNode().id).toBe(describedBy);
+    expect(h.detailNode().parentNode).toBe(h.root);
+  });
+
+  it('drops aria-describedby when the detail block is not painted', () => {
+    const h = makeHarness();
+    h.view.show({ detailLines: [], actions: A11Y_CONTENT.actions }, 10, 10);
+
+    expect(h.root.getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('marks a supplied anchor with aria-haspopup and toggles aria-expanded', () => {
+    const doc = makeFakeDocument();
+    const win = makeFakeWindow();
+    const anchor = attachTrigger(doc);
+    const view = new ContextMenuView({
+      onAction: vi.fn(),
+      document: doc,
+      window: win,
+      anchor,
+    });
+    const root = doc.body.children[1]; // [0] is the anchor
+    root.offsetWidth = 100;
+    root.offsetHeight = 60;
+
+    expect(anchor.getAttribute('aria-haspopup')).toBe('menu');
+    expect(anchor.getAttribute('aria-expanded')).toBe('false');
+
+    view.show(A11Y_CONTENT, 10, 10);
+    expect(anchor.getAttribute('aria-expanded')).toBe('true');
+
+    view.dismiss();
+    expect(anchor.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('emits no haspopup/expanded attributes when no anchor is supplied', () => {
+    const h = makeHarness();
+    h.view.show(A11Y_CONTENT, 10, 10);
+
+    expect(h.root.getAttribute('aria-haspopup')).toBeNull();
+  });
+});
+
+describe('ContextMenu extended accessibility (keyboard)', () => {
+  it('opens on the first enabled entry and moves with ArrowDown, wrapping past the end', () => {
+    const h = makeHarness();
+    h.view.show(A11Y_CONTENT, 10, 10);
+    const entries = h.entries();
+
+    expect(h.doc.activeElement).toBe(entries[0]);
+
+    pressKey(h.doc, 'ArrowDown');
+    expect(h.doc.activeElement).toBe(entries[1]);
+    expect(entries[1].tabIndex).toBe(0);
+    expect(entries[0].tabIndex).toBe(-1);
+
+    // Discard (index 2) is disabled: ArrowDown skips it to Draw (index 3).
+    pressKey(h.doc, 'ArrowDown');
+    expect(h.doc.activeElement).toBe(entries[3]);
+
+    // Wrap-around from the last enabled entry back to the first.
+    pressKey(h.doc, 'ArrowDown');
+    expect(h.doc.activeElement).toBe(entries[0]);
+  });
+
+  it('moves with ArrowUp, wrapping backwards and skipping disabled entries', () => {
+    const h = makeHarness();
+    h.view.show(A11Y_CONTENT, 10, 10);
+    const entries = h.entries();
+
+    // From the first enabled entry, ArrowUp wraps to the last enabled (Draw).
+    pressKey(h.doc, 'ArrowUp');
+    expect(h.doc.activeElement).toBe(entries[3]);
+
+    pressKey(h.doc, 'ArrowUp');
+    expect(h.doc.activeElement).toBe(entries[1]); // skips disabled Discard
+  });
+
+  it('Home and End jump to the first and last enabled entries', () => {
+    const h = makeHarness();
+    h.view.show(A11Y_CONTENT, 10, 10);
+    const entries = h.entries();
+
+    pressKey(h.doc, 'End');
+    expect(h.doc.activeElement).toBe(entries[3]);
+
+    pressKey(h.doc, 'Home');
+    expect(h.doc.activeElement).toBe(entries[0]);
+  });
+
+  it('preventDefaults Arrow/Home/End so the page does not scroll', () => {
+    const h = makeHarness();
+    h.view.show(A11Y_CONTENT, 10, 10);
+
+    for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) {
+      const event = pressKey(h.doc, key);
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('first-letter type-ahead moves to the next label with that prefix', () => {
+    const h = makeHarness();
+    h.view.show(TYPEAHEAD_CONTENT, 10, 10);
+    const entries = h.entries();
+
+    // From Inspect (0), 'd' reaches the next entry starting with d: Discard.
+    pressKey(h.doc, 'd');
+    expect(h.doc.activeElement).toBe(entries[1]);
+  });
+
+  it('accumulates consecutive letters into a prefix (d, i reaches Discard)', () => {
+    const h = makeHarness();
+    h.view.show(TYPEAHEAD_CONTENT, 10, 10);
+    const entries = h.entries();
+
+    pressKey(h.doc, 'd');
+    expect(h.doc.activeElement).toBe(entries[1]); // Discard
+
+    // 'di' matches only Discard; search wraps back to it.
+    pressKey(h.doc, 'i');
+    expect(h.doc.activeElement).toBe(entries[1]);
+  });
+
+  it('restarts the prefix when it matches nothing, so a repeated letter cycles', () => {
+    const h = makeHarness();
+    h.view.show(TYPEAHEAD_CONTENT, 10, 10);
+    const entries = h.entries();
+
+    pressKey(h.doc, 'd');
+    expect(h.doc.activeElement).toBe(entries[1]); // Discard
+
+    // 'dd' matches nothing: restart from 'd' and move to the next d label (Draw).
+    pressKey(h.doc, 'd');
+    expect(h.doc.activeElement).toBe(entries[2]);
+  });
+
+  it('type-ahead skips disabled entries', () => {
+    const h = makeHarness();
+    h.view.show(A11Y_CONTENT, 10, 10);
+    const entries = h.entries();
+
+    // Discard is disabled, so the next 'd' label after Inspect is Draw (index 3).
+    pressKey(h.doc, 'd');
+    expect(h.doc.activeElement).toBe(entries[3]);
+  });
+
+  it('Tab leaves the menu (no focus trap) and does not preventDefault', () => {
+    const h = makeHarness();
+    h.view.show(A11Y_CONTENT, 10, 10);
+
+    const event = pressKey(h.doc, 'Tab');
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(h.view.isOpen).toBe(true);
+  });
+
+  it('does not intercept Enter/Space at the document level (entries own activation)', () => {
+    const h = makeHarness();
+    h.view.show(A11Y_CONTENT, 10, 10);
+
+    for (const key of ['Enter', ' ']) {
+      const event = pressKey(h.doc, key);
+      expect(event.preventDefault).not.toHaveBeenCalled();
+    }
+    expect(h.onAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('ContextMenu extended accessibility (focus management)', () => {
+  it('moves focus into the menu on open (the first enabled entry)', () => {
+    const h = makeHarness();
+    const trigger = attachTrigger(h.doc);
+    h.doc.activeElement = trigger;
+
+    h.view.show(A11Y_CONTENT, 10, 10);
+
+    expect(h.doc.activeElement).toBe(h.entries()[0]);
+  });
+
+  it('focuses the menu root when every entry is disabled', () => {
+    const h = makeHarness();
+    h.view.show(
+      {
+        detailLines: [],
+        actions: [
+          { id: 'a', label: 'Alpha', enabled: false },
+          { id: 'b', label: 'Beta', enabled: false },
+        ],
+      },
+      10,
+      10,
+    );
+
+    expect(h.doc.activeElement).toBe(h.root);
+    expect(h.entries().every((e: any) => e.tabIndex === -1)).toBe(true);
+  });
+
+  it('restores focus to the captured invoker on Escape', () => {
+    const h = makeHarness();
+    const trigger = attachTrigger(h.doc);
+    h.doc.activeElement = trigger;
+    h.view.show(A11Y_CONTENT, 10, 10);
+    expect(h.doc.activeElement).toBe(h.entries()[0]);
+
+    pressKey(h.doc, 'Escape');
+
+    expect(h.doc.activeElement).toBe(trigger);
+  });
+
+  it('restores focus on every dismissal path (outside press, blur, hidden)', () => {
+    const h = makeHarness();
+    const trigger = attachTrigger(h.doc);
+
+    const paths: Array<() => void> = [
+      () => h.doc.emit('pointerdown', { target: makeFakeNode('div') }),
+      () => h.win.emit('blur', {}),
+      () => {
+        h.doc.hidden = true;
+        h.doc.emit('visibilitychange', {});
+      },
+    ];
+
+    for (const dismissVia of paths) {
+      h.doc.activeElement = trigger;
+      h.view.show(A11Y_CONTENT, 10, 10);
+      expect(h.doc.activeElement).toBe(h.entries()[0]);
+
+      dismissVia();
+      expect(h.view.isOpen).toBe(false);
+      expect(h.doc.activeElement).toBe(trigger);
+      h.doc.hidden = false;
+    }
+  });
+
+  it('restores focus to a supplied anchor even when another element was active', () => {
+    const doc = makeFakeDocument();
+    const win = makeFakeWindow();
+    const anchor = attachTrigger(doc);
+    const other = attachTrigger(doc);
+    const view = new ContextMenuView({
+      onAction: vi.fn(),
+      document: doc,
+      window: win,
+      anchor,
+    });
+    doc.activeElement = other;
+    view.show(A11Y_CONTENT, 10, 10);
+
+    view.dismiss();
+
+    expect(doc.activeElement).toBe(anchor);
+  });
+
+  it('skips a detached invoker instead of throwing', () => {
+    const h = makeHarness();
+    const trigger = attachTrigger(h.doc);
+    h.doc.activeElement = trigger;
+    h.view.show(A11Y_CONTENT, 10, 10);
+
+    trigger.remove(); // detached between open and close
+    expect(() => h.view.dismiss()).not.toThrow();
+    expect(h.doc.activeElement).not.toBe(trigger);
+  });
+
+  it('does not restore focus from destroy() (teardown is not a dismissal)', () => {
+    const h = makeHarness();
+    const trigger = attachTrigger(h.doc);
+    h.doc.activeElement = trigger;
+    h.view.show(A11Y_CONTENT, 10, 10);
+    const focused = h.doc.activeElement;
+
+    h.view.destroy();
+
+    expect(h.doc.activeElement).toBe(focused);
+  });
+
+  it('does not throw when the invoker has no focus() function', () => {
+    const h = makeHarness();
+    const canvas = makeFakeCanvas(); // no focus()
+    h.doc.activeElement = canvas;
+    h.view.show(A11Y_CONTENT, 10, 10);
+
+    expect(() => h.view.dismiss()).not.toThrow();
   });
 });
 

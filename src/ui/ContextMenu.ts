@@ -298,11 +298,31 @@ export interface ContextMenuViewOptions {
    * Injectable for the same reason as {@link ContextMenuViewOptions.document}.
    */
   readonly window?: Window | null;
+  /**
+   * Optional trigger element that owns the menu.
+   *
+   * When supplied it is marked `aria-haspopup="menu"` with a toggled
+   * `aria-expanded`, and focus is restored to it on every dismissal. When
+   * absent (every current consumer, where the menu opens at a canvas pointer
+   * event) the invoker is `document.activeElement` captured at open and no
+   * haspopup/expanded attributes are emitted. Purely additive — omit it and
+   * behaviour is unchanged.
+   */
+  readonly anchor?: HTMLElement | null;
 }
 
 /** A numeric pixel reading coerced to `0` when the DOM offers none. */
 function pixels(value: number | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/** Monotonic id source for the per-view detail block (`aria-describedby`). */
+let contextMenuDetailCounter = 0;
+
+/** The next unique detail-block id for a view instance. */
+function nextDetailId(): string {
+  contextMenuDetailCounter += 1;
+  return `tce-context-menu-detail-${contextMenuDetailCounter}`;
 }
 
 /**
@@ -333,9 +353,17 @@ export class ContextMenuView {
   private readonly root: HTMLElement | null;
   private readonly detailNode: HTMLElement | null;
   private readonly actionsNode: HTMLElement | null;
+  private readonly anchor: HTMLElement | null;
+  private readonly detailId: string;
   private actionNodes: HTMLButtonElement[] = [];
   private open = false;
   private destroyed = false;
+  /** The enabled entry that owns the single roving `tabindex="0"` (-1: none). */
+  private rovingIndex = -1;
+  /** Accumulated first-letter type-ahead prefix (no timer — see module notes). */
+  private typeAheadBuffer = '';
+  /** The element focus returns to on every dismissal; captured once on open. */
+  private invoker: HTMLElement | null = null;
 
   private readonly handlePointerDown = (event: Event): void => {
     // Any button (left or right) that lands outside the overlay dismisses it.
@@ -347,16 +375,60 @@ export class ContextMenuView {
 
   private readonly handleKeyDown = (event: Event): void => {
     if (!this.open) return;
-    const keyboardEvent = event as KeyboardEvent & { stopPropagation?: () => void };
+    const keyboardEvent = event as KeyboardEvent & {
+      stopPropagation?: () => void;
+      preventDefault?: () => void;
+    };
     const key = keyboardEvent.key;
-    if (key === 'Escape' || key === 'Esc') {
-      // The open menu owns Escape: consume it so a global Escape toggle (the
-      // engine's Settings panel defaults to Escape) cannot open on top of the
-      // dismissal the player asked for. The view listens on `document`, ahead
-      // of the engine's window-level keyboard manager, so stopping propagation
-      // here keeps that manager from seeing this press.
+    switch (key) {
+      case 'Escape':
+      case 'Esc':
+        // The open menu owns Escape: consume it so a global Escape toggle (the
+        // engine's Settings panel defaults to Escape) cannot open on top of the
+        // dismissal the player asked for. The view listens on `document`, ahead
+        // of the engine's window-level keyboard manager, so stopping propagation
+        // here keeps that manager from seeing this press.
+        keyboardEvent.stopPropagation?.();
+        keyboardEvent.preventDefault?.();
+        this.dismiss();
+        return;
+      case 'ArrowDown':
+        keyboardEvent.stopPropagation?.();
+        keyboardEvent.preventDefault?.();
+        this.typeAheadBuffer = '';
+        this.moveFocus(1);
+        return;
+      case 'ArrowUp':
+        keyboardEvent.stopPropagation?.();
+        keyboardEvent.preventDefault?.();
+        this.typeAheadBuffer = '';
+        this.moveFocus(-1);
+        return;
+      case 'Home':
+        keyboardEvent.stopPropagation?.();
+        keyboardEvent.preventDefault?.();
+        this.typeAheadBuffer = '';
+        this.focusEdge(true);
+        return;
+      case 'End':
+        keyboardEvent.stopPropagation?.();
+        keyboardEvent.preventDefault?.();
+        this.typeAheadBuffer = '';
+        this.focusEdge(false);
+        return;
+      case 'Tab':
+        // No focus trap: a context menu is not a modal dialog, so Tab leaves
+        // the menu for the next document tab stop (browser default action).
+        return;
+      default:
+        break;
+    }
+    // First-letter type-ahead over the remaining (enabled) labels. The open
+    // menu consumes the movement keys, so the game beneath cannot also react.
+    if (key.length === 1 && /[a-z0-9]/i.test(key)) {
       keyboardEvent.stopPropagation?.();
-      this.dismiss();
+      keyboardEvent.preventDefault?.();
+      this.handleTypeAhead(key.toLowerCase());
     }
   };
 
@@ -390,12 +462,21 @@ export class ContextMenuView {
     this.onDismiss = options.onDismiss;
     this.theme = { ...DEFAULT_CONTEXT_MENU_THEME, ...options.theme };
     this.entryClassName = options.classNames?.entry ?? '';
+    this.anchor = options.anchor ?? null;
+    this.detailId = nextDetailId();
     this.doc =
       options.document ??
       (globalThis as { document?: Document }).document ??
       null;
     this.win =
       options.window ?? (globalThis as { window?: Window }).window ?? null;
+
+    // A host-supplied trigger advertises the popup it controls. Omitted for
+    // canvas-opened menus, where there is no element to carry the attributes.
+    if (this.anchor) {
+      this.anchor.setAttribute('aria-haspopup', 'menu');
+      this.anchor.setAttribute('aria-expanded', 'false');
+    }
 
     if (!this.doc) {
       this.root = null;
@@ -407,6 +488,9 @@ export class ContextMenuView {
     const root = this.doc.createElement('div');
     root.setAttribute('role', 'menu');
     root.setAttribute('aria-label', options.ariaLabel ?? 'Actions');
+    // The menu root is programmatically focusable so an all-disabled menu can
+    // still receive focus; it is not a tab stop (tabIndex -1).
+    root.tabIndex = -1;
     const rootClass = [options.className, options.classNames?.root]
       .filter((c): c is string => Boolean(c))
       .join(' ');
@@ -424,6 +508,7 @@ export class ContextMenuView {
     root.style.display = 'none';
 
     const detailNode = this.doc.createElement('div');
+    detailNode.id = this.detailId;
     detailNode.style.whiteSpace = 'pre-wrap';
     detailNode.style.marginBottom = this.theme.detailMarginBottom;
 
@@ -469,6 +554,16 @@ export class ContextMenuView {
       return;
     }
 
+    // Capture the invoker once, on the closed→open transition, before focus
+    // moves into the menu. A repaint while open keeps the original invoker.
+    const wasOpen = this.open;
+    if (!wasOpen) {
+      this.typeAheadBuffer = '';
+      this.invoker =
+        this.anchor ??
+        ((this.doc?.activeElement as HTMLElement | null) ?? null);
+    }
+
     this.paintDetail(content.detailLines);
     this.replaceActions(content.actions);
 
@@ -498,6 +593,10 @@ export class ContextMenuView {
     this.root.style.left = `${Math.round(left)}px`;
     this.root.style.top = `${Math.round(top)}px`;
     this.open = true;
+    this.setAnchorExpanded(true);
+    // WAI-ARIA menu pattern: moving focus into the menu is the open
+    // announcement, so no additional live region is needed.
+    this.focusInitial();
   }
 
   /**
@@ -513,7 +612,13 @@ export class ContextMenuView {
   dismiss(): void {
     if (!this.open) return;
     this.open = false;
+    this.typeAheadBuffer = '';
     if (this.root) this.root.style.display = 'none';
+    this.setAnchorExpanded(false);
+    // Every dismissal path (Escape, outside press, blur, hidden, choose, an
+    // explicit dismiss) returns focus to what invoked the menu. `destroy()`
+    // deliberately does not — teardown is not a close.
+    this.restoreFocus();
     // One dismissal hook for every close path, so the caller can clear the
     // tooltip bookkeeping that `show()` superseded.
     this.onDismiss?.();
@@ -530,6 +635,9 @@ export class ContextMenuView {
     if (this.destroyed) return;
     this.destroyed = true;
     this.open = false;
+    this.invoker = null;
+    this.typeAheadBuffer = '';
+    this.setAnchorExpanded(false);
 
     if (this.doc) {
       this.doc.removeEventListener('pointerdown', this.handlePointerDown, true);
@@ -556,6 +664,9 @@ export class ContextMenuView {
     if (lines.length === 0) {
       this.detailNode.textContent = '';
       this.detailNode.remove();
+      // Don't leave `aria-describedby` pointing at a node that is not in the
+      // accessibility tree.
+      this.root.removeAttribute('aria-describedby');
       return;
     }
     this.detailNode.textContent = lines.join('\n');
@@ -565,6 +676,10 @@ export class ContextMenuView {
         this.root.firstChild ?? null,
       );
     }
+    // The detail block is a non-menuitem node inside `role="menu"`; associating
+    // it by id is the minimal fix for announcing the pressed target's detail
+    // (documented as a WAI-ARIA divergence in docs/DEVELOPER.md).
+    this.root.setAttribute('aria-describedby', this.detailId);
   }
 
   /** Rebuild the action entry buttons, in model order. */
@@ -577,9 +692,12 @@ export class ContextMenuView {
       const button = this.doc.createElement('button') as HTMLButtonElement;
       button.type = 'button';
       button.setAttribute('role', 'menuitem');
-      button.tabIndex = 0;
       button.textContent = action.label;
-      button.disabled = action.enabled === false;
+      const disabled = action.enabled === false;
+      button.disabled = disabled;
+      // `aria-disabled` announces the unavailable entry; the native `disabled`
+      // property keeps activation inert. The roving tabindex skips it below.
+      if (disabled) button.setAttribute('aria-disabled', 'true');
       if (this.entryClassName) button.className = this.entryClassName;
       button.style.fontFamily = this.theme.fontFamily;
       button.style.fontSize = this.theme.fontSize;
@@ -596,18 +714,165 @@ export class ContextMenuView {
       // without the browser synthesising a second click.
       button.addEventListener('click', (event: Event) => {
         event.preventDefault();
+        if (action.enabled === false) return;
         this.choose(action);
       });
       button.addEventListener('keydown', (event: Event) => {
         const key = (event as KeyboardEvent).key;
         if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar') return;
         event.preventDefault();
+        if (action.enabled === false) return;
         this.choose(action);
       });
 
       this.actionsNode.appendChild(button);
       this.actionNodes.push(button);
     }
+
+    // Exactly one enabled entry owns the roving tab stop; disabled entries and
+    // every other enabled entry are `-1`.
+    this.rovingIndex = this.firstEnabledIndex();
+    this.applyRovingTabIndex();
+  }
+
+  // ── Keyboard/focus helpers ────────────────────────────────
+
+  /** The enabled entry indices, in model order. */
+  private enabledIndices(): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < this.actionNodes.length; i++) {
+      if (!this.actionNodes[i].disabled) out.push(i);
+    }
+    return out;
+  }
+
+  /** The first enabled entry index, or -1 when every entry is disabled. */
+  private firstEnabledIndex(): number {
+    for (let i = 0; i < this.actionNodes.length; i++) {
+      if (!this.actionNodes[i].disabled) return i;
+    }
+    return -1;
+  }
+
+  /** Apply the single roving tab stop, skipping disabled entries. */
+  private applyRovingTabIndex(): void {
+    for (let i = 0; i < this.actionNodes.length; i++) {
+      const node = this.actionNodes[i];
+      node.tabIndex = !node.disabled && i === this.rovingIndex ? 0 : -1;
+    }
+  }
+
+  /** Move focus (and the roving tab stop) to an enabled entry. */
+  private focusIndex(index: number): void {
+    const node = this.actionNodes[index];
+    if (!node || node.disabled) return;
+    this.rovingIndex = index;
+    this.applyRovingTabIndex();
+    this.focusNode(node);
+  }
+
+  /** Focus the first enabled entry, or the menu root when none is enabled. */
+  private focusInitial(): void {
+    const index = this.firstEnabledIndex();
+    if (index === -1) {
+      this.rovingIndex = -1;
+      this.applyRovingTabIndex();
+      this.focusNode(this.root);
+      return;
+    }
+    this.focusIndex(index);
+  }
+
+  /** Focus the menu root itself (the all-disabled menu fallback). */
+  private focusNode(node: HTMLElement | null): void {
+    if (!node) return;
+    const focus = (node as { focus?: () => void }).focus;
+    if (typeof focus !== 'function') return;
+    try {
+      focus.call(node);
+    } catch {
+      // A detached or inert element cannot take focus; skipping is correct.
+    }
+  }
+
+  /** Restore focus to the captured invoker, skipping a detached element. */
+  private restoreFocus(): void {
+    const invoker = this.invoker;
+    this.invoker = null;
+    if (!invoker) return;
+    if ((invoker as { isConnected?: boolean }).isConnected === false) return;
+    this.focusNode(invoker);
+  }
+
+  /** Set `aria-expanded` on the optional trigger, when one was supplied. */
+  private setAnchorExpanded(expanded: boolean): void {
+    this.anchor?.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  }
+
+  /** Move to the next/previous enabled entry, wrapping around both ends. */
+  private moveFocus(delta: 1 | -1): void {
+    const enabled = this.enabledIndices();
+    if (enabled.length === 0) {
+      this.focusNode(this.root);
+      return;
+    }
+    const current = enabled.indexOf(this.rovingIndex);
+    const next =
+      current === -1
+        ? delta === 1
+          ? 0
+          : enabled.length - 1
+        : (current + delta + enabled.length) % enabled.length;
+    this.focusIndex(enabled[next]);
+  }
+
+  /** Jump to the first/last enabled entry (Home/End). */
+  private focusEdge(first: boolean): void {
+    const enabled = this.enabledIndices();
+    if (enabled.length === 0) {
+      this.focusNode(this.root);
+      return;
+    }
+    this.focusIndex(first ? enabled[0] : enabled[enabled.length - 1]);
+  }
+
+  /**
+   * First-letter type-ahead with no clock.
+   *
+   * The buffer accumulates across consecutive letter keys; when it matches no
+   * remaining label prefix it restarts from the newly typed key. Pressing the
+   * same letter twice therefore cycles to the next label starting with it, and
+   * `d`,`i` reaches "Discard". Deterministic and timer-free.
+   */
+  private handleTypeAhead(char: string): void {
+    const enabled = this.enabledIndices();
+    if (enabled.length === 0) return;
+    let buffer = this.typeAheadBuffer + char;
+    let index = this.findByPrefix(buffer, enabled);
+    if (index === -1) {
+      buffer = char;
+      index = this.findByPrefix(buffer, enabled);
+    }
+    this.typeAheadBuffer = buffer;
+    if (index !== -1) this.focusIndex(index);
+  }
+
+  /**
+   * The next enabled entry (after the roving one, wrapping) whose label starts
+   * with `prefix`, or -1 when none does.
+   */
+  private findByPrefix(prefix: string, enabled: readonly number[]): number {
+    const count = enabled.length;
+    if (count === 0) return -1;
+    const current = enabled.indexOf(this.rovingIndex);
+    const start = current === -1 ? -1 : current;
+    for (let step = 1; step <= count; step++) {
+      const pos = (start + step + count) % count;
+      const index = enabled[pos];
+      const label = (this.actionNodes[index]?.textContent ?? '').toLowerCase();
+      if (label.startsWith(prefix)) return index;
+    }
+    return -1;
   }
 
   /**
@@ -685,6 +950,12 @@ export interface ContextMenuSceneControllerOptions {
   readonly document?: Document | null;
   /** Injectable window for headless unit tests (see {@link ContextMenuView}). */
   readonly window?: Window | null;
+  /**
+   * Optional DOM trigger for the menu (`aria-haspopup`/`aria-expanded` and the
+   * focus-restoration target). Forwarded to the view; omit it for a
+   * canvas-opened menu.
+   */
+  readonly anchor?: HTMLElement | null;
 }
 
 /**
@@ -723,6 +994,7 @@ export class ContextMenuSceneController<TTarget = undefined> {
       onDismiss: () => this.handleDismissed(),
       document: options.document,
       window: options.window,
+      anchor: options.anchor,
     });
   }
 
