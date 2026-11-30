@@ -159,6 +159,7 @@ interface StoredListener {
 function makeEventTarget(host: {
   _listeners: Record<string, StoredListener[]>;
   disabled?: boolean;
+  parentNode?: any;
 }) {
   return {
     addEventListener(
@@ -178,6 +179,14 @@ function makeEventTarget(host: {
       // activation events (click/keydown) never reach it.
       if (host.disabled && (type === 'click' || type === 'keydown')) return;
       for (const { handler } of [...(host._listeners[type] ?? [])]) handler(event);
+      // A `bubbles: true` event continues up the node tree exactly like a real
+      // DOM dispatch (`document`/`window` have no `parentNode`, so the walk
+      // stops there). Events without `bubbles` stay local, so every existing
+      // single-node assertion is unaffected (CG-0MX2ELM1O0084CHG AC4).
+      const parent = host.parentNode;
+      if ((event as { bubbles?: boolean } | null)?.bubbles === true && parent?.emit) {
+        parent.emit(type, event);
+      }
     },
   };
 }
@@ -275,6 +284,20 @@ function makeFakeWindow(innerWidth = 800, innerHeight = 600): any {
   };
   Object.assign(win, makeEventTarget(win));
   return win;
+}
+
+/**
+ * A synthetic `contextmenu` event with a real `defaultPrevented` flag and
+ * `bubbles: true`, so the fake targets propagate it up the node tree the way a
+ * real DOM dispatch does (CG-0MX2ELM1O0084CHG AC4 — asserting the real flag,
+ * not a mocked `preventDefault`).
+ */
+function makeContextMenuEvent(): any {
+  const event: any = { type: 'contextmenu', bubbles: true, defaultPrevented: false };
+  event.preventDefault = (): void => {
+    event.defaultPrevented = true;
+  };
+  return event;
 }
 
 /** A fake canvas element — the `contextmenu` suppression target. */
@@ -415,6 +438,27 @@ describe('ContextMenuView', () => {
     h.root.emit('contextmenu', { preventDefault });
 
     expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(h.view.isOpen).toBe(true); // suppressed, not dismissed
+    expect(h.onDismiss).not.toHaveBeenCalled();
+    expect(h.onAction).not.toHaveBeenCalled();
+  });
+
+  it('suppresses a native contextmenu bubbling from an open entry (CG-0MX2ELM1O0084CHG)', () => {
+    // A right-click inside the open overlay lands on a menuitem button. No
+    // entry-level handler exists, so a real DOM dispatch bubbles the event to
+    // the root — where the overlay's own suppression must stop it before the
+    // browser opens its native menu on top of the game's.
+    const h = makeHarness();
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
+    h.view.show(CONTENT, 10, 10);
+
+    const event = makeContextMenuEvent();
+    expect(event.defaultPrevented).toBe(false);
+
+    h.entries()[0].emit('contextmenu', event);
+
+    expect(event.defaultPrevented).toBe(true);
     expect(h.view.isOpen).toBe(true); // suppressed, not dismissed
     expect(h.onDismiss).not.toHaveBeenCalled();
     expect(h.onAction).not.toHaveBeenCalled();
