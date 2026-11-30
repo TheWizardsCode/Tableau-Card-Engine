@@ -1,10 +1,16 @@
 /**
- * Gym Router Scene - browser smoke test.
+ * Gym Router Scene - browser tests.
  *
  * Validates that:
  *  - The Gym boots without errors in a browser environment
  *  - GymRouterScene renders and is active
- *  - Scene navigation cards are created for each catalogue entry
+ *  - One interactive entry row exists per catalogue entry, under the
+ *    scrollable content container's hierarchy
+ *  - Entries are grouped under category headings driven by the catalogue
+ *  - Titles and descriptions render fully (no cropping/truncation)
+ *  - The content region scrolls vertically with a clamped offset and a
+ *    visible track bar
+ *  - Every entry renders an SVG icon rasterised through the shared pipeline
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import Phaser from 'phaser';
@@ -37,9 +43,49 @@ import {
   GYM_SLL_KEY,
   GYM_LAYOUT_OWNERSHIP_KEY,
   GYM_SCENE_CATALOGUE,
+  groupGymScenesByCategory,
 } from '../../example-games/gym/GymRegistry';
 
-describe('GymRouterScene browser smoke', () => {
+/** Boot a minimal game containing only the router. */
+async function bootRouter(): Promise<{
+  game: Phaser.Game;
+  scene: GymRouterScene;
+}> {
+  const container = document.createElement('div');
+  container.id = 'game-container';
+  document.body.appendChild(container);
+
+  const game = new Phaser.Game({
+    type: Phaser.CANVAS,
+    width: 1280,
+    height: 720,
+    parent: 'game-container',
+    backgroundColor: '#1a2a1a',
+    scene: [GymRouterScene],
+  });
+
+  await waitForScene(game, GYM_ROUTER_KEY);
+  const scene = game.scene.getScene(GYM_ROUTER_KEY) as GymRouterScene;
+  return { game, scene };
+}
+
+/** Collect every game object in a container tree (containers included). */
+function collectObjects(
+  root: Phaser.GameObjects.Container,
+): Phaser.GameObjects.GameObject[] {
+  const out: Phaser.GameObjects.GameObject[] = [];
+  const walk = (obj: Phaser.GameObjects.GameObject): void => {
+    out.push(obj);
+    const children = (obj as Phaser.GameObjects.Container).list;
+    if (Array.isArray(children)) {
+      for (const child of children) walk(child as Phaser.GameObjects.GameObject);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+describe('GymRouterScene browser', () => {
   let game: Phaser.Game | null = null;
 
   afterEach(() => {
@@ -54,7 +100,8 @@ describe('GymRouterScene browser smoke', () => {
     container.id = 'game-container';
     document.body.appendChild(container);
 
-    game = new Phaser.Game({ type: Phaser.CANVAS,
+    game = new Phaser.Game({
+      type: Phaser.CANVAS,
       width: 1280,
       height: 720,
       parent: 'game-container',
@@ -75,36 +122,136 @@ describe('GymRouterScene browser smoke', () => {
       ],
     });
 
-    await waitForScene(game, 'GymRouterScene')
+    await waitForScene(game, GYM_ROUTER_KEY);
 
-    const activeScene = game.scene.getScene('GymRouterScene');
+    const activeScene = game.scene.getScene(GYM_ROUTER_KEY);
     expect(activeScene).toBeTruthy();
     expect(activeScene.sys.isActive()).toBe(true);
     expect(container.querySelector('canvas')).not.toBeNull();
   });
 
-  it('renders navigation cards for each catalogue entry', async () => {
-    const container = document.createElement('div');
-    container.id = 'game-container';
-    document.body.appendChild(container);
+  it('renders one interactive entry per catalogue row under the content container', async () => {
+    const { game: booted, scene } = await bootRouter();
+    game = booted;
 
-    game = new Phaser.Game({ type: Phaser.CANVAS,
-      width: 1280,
-      height: 720,
-      parent: 'game-container',
-      backgroundColor: '#1a2a1a',
-      scene: [GymRouterScene],
-    });
+    expect(scene.rows.length).toBe(GYM_SCENE_CATALOGUE.length);
+    // Rows render in group order (category groups, catalogue order inside).
+    const expectedRowOrder = groupGymScenesByCategory().flatMap((group) =>
+      group.entries.map((entry) => entry.sceneKey),
+    );
+    expect(scene.rows.map((row) => row.sceneKey)).toEqual(expectedRowOrder);
+    expect(new Set(scene.rows.map((row) => row.sceneKey))).toEqual(
+      new Set(GYM_SCENE_CATALOGUE.map((entry) => entry.sceneKey)),
+    );
 
-    await waitForScene(game, 'GymRouterScene');
+    for (const row of scene.rows) {
+      // Every row lives under the scrollable content container hierarchy.
+      expect(row.container.parentContainer).toBe(scene.contentContainer);
+      expect(row.zone).toBeInstanceOf(Phaser.GameObjects.Zone);
+      expect(row.zone.input?.enabled).toBe(true);
+    }
 
-    const scene = game.scene.getScene('GymRouterScene') as GymRouterScene;
-    expect(scene).toBeTruthy();
-    // The scene should have created interactive zones (hit areas) for each entry
-    const zones = scene.children.list.filter(
-      (c) => c instanceof Phaser.GameObjects.Zone,
+    // Exactly one interaction zone per row (no extra/missing hit areas).
+    const zones = collectObjects(scene.contentContainer).filter(
+      (obj) => obj instanceof Phaser.GameObjects.Zone,
     );
     expect(zones.length).toBe(GYM_SCENE_CATALOGUE.length);
+  });
+
+  it('groups entries under data-driven category headings', async () => {
+    const { game: booted, scene } = await bootRouter();
+    game = booted;
+
+    const expectedGroups = groupGymScenesByCategory();
+    expect(scene.getGroups().map((group) => group.category)).toEqual(
+      expectedGroups.map((group) => group.category),
+    );
+    expect(scene.groupHeadings.map((heading) => heading.text)).toEqual(
+      expectedGroups.map((group) => group.category),
+    );
+
+    // Every catalogue row appears exactly once across the groups.
+    const groupedKeys = scene
+      .getGroups()
+      .flatMap((group) => group.entries.map((entry) => entry.sceneKey));
+    expect(groupedKeys.length).toBe(GYM_SCENE_CATALOGUE.length);
+    expect(new Set(groupedKeys)).toEqual(
+      new Set(GYM_SCENE_CATALOGUE.map((entry) => entry.sceneKey)),
+    );
+  });
+
+  it('renders every title and description in full, with no cropping', async () => {
+    const { game: booted, scene } = await bootRouter();
+    game = booted;
+
+    const texts = collectObjects(scene.contentContainer).filter(
+      (obj): obj is Phaser.GameObjects.Text =>
+        obj instanceof Phaser.GameObjects.Text,
+    );
+
+    for (const text of texts) {
+      expect(text.isCropped).toBe(false);
+    }
+
+    // Every catalogue title and description is present verbatim in the tree.
+    const rendered = texts.map((text) => text.text);
+    for (const entry of GYM_SCENE_CATALOGUE) {
+      expect(rendered).toContain(entry.title);
+      expect(rendered).toContain(entry.description);
+    }
+  });
+
+  it('scrolls vertically with a clamped offset and a visible track bar', async () => {
+    const { game: booted, scene } = await bootRouter();
+    game = booted;
+
+    const viewport = scene.getScrollViewport();
+    const maxScroll = scene.getMaxScroll();
+
+    // The full directory is taller than the viewport at 1280x720.
+    expect(viewport.height).toBeGreaterThan(0);
+    expect(maxScroll).toBeGreaterThan(0);
+
+    // The clip is renderer-appropriate (Canvas in this test).
+    const clip = scene.getScrollClip();
+    expect(clip).not.toBeNull();
+    expect(clip?.renderer).toBe('canvas');
+    expect(clip?.active).toBe(true);
+
+    // Scrolling moves the content container up and does not move the clip.
+    const initialY = scene.contentContainer.y;
+    scene.setScrollOffset(120);
+    expect(scene.getScrollOffset()).toBe(120);
+    expect(scene.contentContainer.y).toBeCloseTo(initialY - 120, 3);
+
+    // Scroll offset is clamped to [0, maxScroll].
+    scene.setScrollOffset(maxScroll + 1000);
+    expect(scene.getScrollOffset()).toBe(maxScroll);
+    scene.setScrollOffset(-500);
+    expect(scene.getScrollOffset()).toBe(0);
+
+    // A visible track-bar affordance is present while scrollable.
+    const trackBar = scene.getTrackBar();
+    expect(trackBar).not.toBeNull();
+    expect(trackBar?.visible).toBe(true);
+    expect(trackBar?.displayHeight).toBeGreaterThan(0);
+  });
+
+  it('renders a rasterised SVG icon for every entry', async () => {
+    const { game: booted, scene } = await bootRouter();
+    game = booted;
+
+    // Icons load asynchronously through fetch + rasterise; the scene bounds
+    // the wait and degrades to a placeholder on failure.
+    await scene.iconsReady;
+
+    expect(scene.rows.length).toBe(GYM_SCENE_CATALOGUE.length);
+    for (const row of scene.rows) {
+      expect(row.iconLoaded, `${row.sceneKey} icon did not load`).toBe(true);
+      expect(row.iconImage).not.toBeNull();
+      expect(row.iconImage?.texture.key).toContain('ms_card_');
+      expect(row.placeholder.visible).toBe(false);
+    }
   });
 
   it('all Gym demo scenes can be started by key', async () => {
@@ -127,7 +274,8 @@ describe('GymRouterScene browser smoke', () => {
       GYM_LAYOUT_OWNERSHIP_KEY,
     ];
 
-    game = new Phaser.Game({ type: Phaser.CANVAS,
+    game = new Phaser.Game({
+      type: Phaser.CANVAS,
       width: 1280,
       height: 720,
       parent: 'game-container',
@@ -148,10 +296,8 @@ describe('GymRouterScene browser smoke', () => {
       ],
     });
 
-    // Wait for the first scene to be active, ensuring the game has booted
     await waitForScene(game, GYM_ROUTER_KEY);
 
-    // Verify each scene key is registered
     for (const key of allGymSceneKeys) {
       const scene = game.scene.getScene(key);
       expect(scene).toBeTruthy();

@@ -24,6 +24,42 @@ npx vitest run tests/gym/*.test.ts
 npx vitest run --project browser tests/gym/*.browser.test.ts
 ```
 
+## Router Index Layout
+
+The router (`GymRouterScene`) presents the catalogue as a **grouped, scrollable,
+icon-led directory** rather than a fixed grid:
+
+- Entries are grouped by `GymSceneEntry.category` and rendered under category
+  headings in `GYM_SCENE_CATEGORY_ORDER` order. Adding a scene to an existing
+  group needs only a catalogue entry; re-grouping is a `category` change.
+- Each row shows an SVG icon (`public/assets/gym-icons/<iconKey>.svg`), the
+  full title, the **full untruncated description**, and an `[ Open ]`
+  affordance. A missing icon degrades to a placeholder glyph.
+- The content region scrolls with wheel, drag and touch input, is clipped
+  through the renderer-aware `createContainerClip` helper, and shows a visible
+  track bar. The page layout is declared in
+  [`gym-router.layout.json`](../../example-games/gym/layouts/gym-router.layout.json)
+  (SLL) — no hardcoded page pixel positions.
+- The `[ Menu ]` button, title/subtitle and the **Animate Transitions** toggle
+  are preserved; the fade honours the reduced-motion preference.
+
+Groups (catalogue order within each group):
+
+| Group | Scenes |
+|---|---|
+| **Cards & State** | Deck & Seeded RNG, Hand & Pile Interactions, Undo / Redo, Transcript Recording, Save / Load State |
+| **UI & Layout** | Overlay & UI Config, I18n / Localisation, Screen Layout Language (SLL), Layout Ownership, Tooltip Manager, HUD Components, Parameterized Overlay, Right-Click Context Menu |
+| **Rules & Boards** | Market Offer Engine, Spatial Rules: Grid & Pathfinding, Token Pile View, Rule Engine: LegalityResult + EconomyLedger |
+| **AI & Systems** | Audio & Feedback Config, AI Strategy Framework, In-game DLC Gate |
+| **Graphics & Assets** | Shader & Blend Spike, Lighting Spike, SVG Rasterisation Pipeline, DPR Resolution Comparison |
+| **Storyline & Narrative** | Storyline, The Long Erasure |
+
+The grouping lives in [`GymRegistry.ts`](../../example-games/gym/GymRegistry.ts)
+(`category` + `GYM_SCENE_CATEGORY_ORDER`, grouped by
+`groupGymScenesByCategory()`), and the icon path comes from
+`getGymSceneIconPath()`. Icons are original in-house CC0 artwork — see
+`public/assets/CREDITS.md`.
+
 ## Demo Scenes
 
 | Scene | Key | Core APIs | Source | Tests |
@@ -124,7 +160,7 @@ All Gym scenes are validated by deterministic headless smoke tests in [`GymHeadl
 
 [`GymSceneSmoke.browser.test.ts`](../../tests/gym/GymSceneSmoke.browser.test.ts) verifies that every Gym scene boots without errors in a headless Chromium environment and renders an active canvas.
 
-[`GymRouterScene.browser.test.ts`](../../tests/gym/GymRouterScene.browser.test.ts) verifies the router scene renders navigation cards and that all scene keys resolve to registered Phaser scenes.
+[`GymRouterScene.browser.test.ts`](../../tests/gym/GymRouterScene.browser.test.ts) verifies the router renders one interactive entry per catalogue row under the scrollable content container, groups entries under data-driven category headings, renders full untruncated titles/descriptions, scrolls with a clamped offset and visible track bar, rasterises an SVG icon per entry, and that all scene keys resolve to registered Phaser scenes.
 
 [`GymSllScene.browser.test.ts`](../../tests/gym/GymSllScene.browser.test.ts) verifies the SLL scene publishes a deterministic scene-ready marker and that anchor-derived UI elements land within expected pixel ranges.
 
@@ -132,10 +168,11 @@ All Gym scenes are validated by deterministic headless smoke tests in [`GymHeadl
 
 1. Create a new scene class in `example-games/gym/scenes/` extending `GymSceneBase`.
 2. Add a scene key constant to `example-games/gym/GymRegistry.ts`.
-3. Add a `GymSceneEntry` to the `GYM_SCENE_CATALOGUE` array in `GymRegistry.ts`.
-4. Export the scene class from `example-games/gym/index.ts`.
-5. Register the scene in `main.ts`.
-6. Add unit tests in `tests/gym/`.
-7. Add a browser smoke test entry in `tests/gym/GymSceneSmoke.browser.test.ts`.
-8. Add a headless deterministic test entry in `tests/gym/GymHeadlessDeterminism.test.ts` (if applicable).
-9. Update this index page.
+3. Add a `GymSceneEntry` to the `GYM_SCENE_CATALOGUE` array in `GymRegistry.ts` with a `category` (one of `GYM_SCENE_CATEGORY_ORDER`) and an `iconKey`.
+4. Add the icon `public/assets/gym-icons/<iconKey>.svg` and credit it in `public/assets/CREDITS.md`.
+5. Export the scene class from `example-games/gym/index.ts`.
+6. Register the scene in `main.ts`.
+7. Add unit tests in `tests/gym/`.
+8. Add a browser smoke test entry in `tests/gym/GymSceneSmoke.browser.test.ts`.
+9. Add a headless deterministic test entry in `tests/gym/GymHeadlessDeterminism.test.ts` (if applicable).
+10. Update this index page (add the scene to its group table above).
