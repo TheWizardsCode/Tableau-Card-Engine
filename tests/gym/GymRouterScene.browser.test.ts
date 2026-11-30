@@ -10,6 +10,8 @@
  *  - Titles and descriptions render fully (no cropping/truncation)
  *  - The content region scrolls vertically with a clamped offset and a
  *    visible track bar
+ *  - A click (including small trackpad/touch drift) opens the selected scene,
+ *    while a deliberate drag scrolls instead
  *  - Every entry renders an SVG icon rasterised through the shared pipeline
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -67,6 +69,117 @@ async function bootRouter(): Promise<{
   await waitForScene(game, GYM_ROUTER_KEY);
   const scene = game.scene.getScene(GYM_ROUTER_KEY) as GymRouterScene;
   return { game, scene };
+}
+
+/** A minimal stand-in target scene so click-through can be observed headlessly. */
+class StubTargetScene extends Phaser.Scene {
+  constructor() {
+    super({ key: GYM_DECK_RNG_KEY });
+  }
+}
+
+/** Boot the router plus the first row's target scene. */
+async function bootRouterWithTarget(): Promise<{
+  game: Phaser.Game;
+  scene: GymRouterScene;
+}> {
+  const container = document.createElement('div');
+  container.id = 'game-container';
+  document.body.appendChild(container);
+
+  const game = new Phaser.Game({
+    type: Phaser.CANVAS,
+    width: 1280,
+    height: 720,
+    parent: 'game-container',
+    backgroundColor: '#1a2a1a',
+    scene: [GymRouterScene, StubTargetScene],
+  });
+
+  await waitForScene(game, GYM_ROUTER_KEY);
+  const scene = game.scene.getScene(GYM_ROUTER_KEY) as GymRouterScene;
+  return { game, scene };
+}
+
+/** Minimal `Phaser.Input.Pointer` surface used by the router's scroll handlers. */
+interface FakePointer {
+  x: number;
+  y: number;
+  isDown: boolean;
+  wasTouch: boolean;
+  getDistance: () => number;
+}
+
+/**
+ * Build a fake pointer at `(x, y)` that reports travel since `down`.
+ *
+ * The router's click-vs-drag decision is driven by `pointer.getDistance()`
+ * and `pointer.wasTouch`, so these are the only Pointer behaviours the test
+ * needs to control.
+ */
+function fakePointer(
+  x: number,
+  y: number,
+  down: { x: number; y: number } = { x, y },
+  options: { isDown?: boolean; wasTouch?: boolean } = {},
+): FakePointer {
+  return {
+    x,
+    y,
+    isDown: options.isDown ?? true,
+    wasTouch: options.wasTouch ?? false,
+    getDistance: () => Math.hypot(x - down.x, y - down.y),
+  };
+}
+
+/** Wait for the given number of animation frames (Phaser processes input per frame). */
+function nextFrames(frames = 1): Promise<void> {
+  return new Promise((resolve) => {
+    let remaining = frames;
+    const step = (): void => {
+      remaining -= 1;
+      if (remaining <= 0) resolve();
+      else requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+/**
+ * Drive the real Phaser event sequence for a press/release over a row.
+ *
+ * Phaser emits a game-object `pointerup` before the scene-input `pointerup`,
+ * so the test mirrors that order. `moveTo` is the pointer position at release
+ * (used to simulate trackpad/touch drift).
+ */
+function pressAndRelease(
+  scene: GymRouterScene,
+  rowIndex: number,
+  moveTo?: { x: number; y: number },
+  wasTouch = false,
+): void {
+  const bounds = scene.rows[rowIndex].zone.getBounds();
+  const down = {
+    x: bounds.x + bounds.width / 2,
+    y: bounds.y + bounds.height / 2,
+  };
+  const release = moveTo ?? down;
+
+  scene.input.emit(
+    'pointerdown',
+    fakePointer(down.x, down.y, down, { wasTouch }),
+  );
+  if (moveTo) {
+    scene.input.emit(
+      'pointermove',
+      fakePointer(release.x, release.y, down, { wasTouch }),
+    );
+  }
+  scene.rows[rowIndex].zone.emit('pointerup');
+  scene.input.emit(
+    'pointerup',
+    fakePointer(release.x, release.y, down, { isDown: false, wasTouch }),
+  );
 }
 
 /** Collect every game object in a container tree (containers included). */
@@ -252,6 +365,70 @@ describe('GymRouterScene browser', () => {
       expect(row.iconImage?.texture.key).toContain('ms_card_');
       expect(row.placeholder.visible).toBe(false);
     }
+  });
+
+  it('opens the selected scene on a click', async () => {
+    const { game: booted, scene } = await bootRouterWithTarget();
+    game = booted;
+
+    pressAndRelease(scene, 0);
+
+    await waitForScene(booted, GYM_DECK_RNG_KEY);
+    expect(booted.scene.isActive(GYM_DECK_RNG_KEY)).toBe(true);
+    expect(booted.scene.isActive(GYM_ROUTER_KEY)).toBe(false);
+  });
+
+  it('still opens the scene when a mouse click drifts within tolerance', async () => {
+    const { game: booted, scene } = await bootRouterWithTarget();
+    game = booted;
+
+    // ~10 px of vertical drift during the press: well within the mouse
+    // tolerance, but over the old 6 px threshold that swallowed the click.
+    const bounds = scene.rows[0].zone.getBounds();
+    pressAndRelease(scene, 0, {
+      x: bounds.x + bounds.width / 2,
+      y: bounds.y + bounds.height / 2 + 10,
+    });
+
+    await waitForScene(booted, GYM_DECK_RNG_KEY);
+    expect(booted.scene.isActive(GYM_DECK_RNG_KEY)).toBe(true);
+    expect(scene.getScrollOffset()).toBe(0);
+  });
+
+  it('still opens the scene when a touch tap drifts within the touch tolerance', async () => {
+    const { game: booted, scene } = await bootRouterWithTarget();
+    game = booted;
+
+    // Touch taps drift further than mouse clicks; 16 px must still be a tap.
+    const bounds = scene.rows[0].zone.getBounds();
+    pressAndRelease(
+      scene,
+      0,
+      {
+        x: bounds.x + bounds.width / 2,
+        y: bounds.y + bounds.height / 2 + 16,
+      },
+      true,
+    );
+
+    await waitForScene(booted, GYM_DECK_RNG_KEY);
+    expect(booted.scene.isActive(GYM_DECK_RNG_KEY)).toBe(true);
+  });
+
+  it('scrolls instead of opening the scene when the pointer is dragged', async () => {
+    const { game: booted, scene } = await bootRouterWithTarget();
+    game = booted;
+
+    const bounds = scene.rows[0].zone.getBounds();
+    pressAndRelease(scene, 0, {
+      x: bounds.x + bounds.width / 2,
+      y: bounds.y + bounds.height / 2 - 60,
+    });
+    await nextFrames(2);
+
+    expect(scene.getScrollOffset()).toBeGreaterThan(0);
+    expect(booted.scene.isActive(GYM_ROUTER_KEY)).toBe(true);
+    expect(booted.scene.isActive(GYM_DECK_RNG_KEY)).toBe(false);
   });
 
   it('all Gym demo scenes can be started by key', async () => {

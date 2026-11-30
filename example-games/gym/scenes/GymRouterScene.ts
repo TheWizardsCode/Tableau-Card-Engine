@@ -15,9 +15,11 @@
  * The content region scrolls vertically with wheel, drag and touch input and
  * is clipped through the renderer-aware `createContainerClip` helper (Canvas
  * `GeometryMask` / WebGL Mask filter — never a bare `setMask`). A visible
- * track bar shows the scroll position. The "Animate Transitions" toggle
- * controls whether navigation uses an animated fade; that fade and all other
- * programmatic motion honour the reduced-motion preference (dragging and
+ * track bar shows the scroll position. A press that drifts only a few pixels
+ * (trackpad jitter, touch-tap drift) is still treated as a click; only a
+ * deliberate drag past the tolerance scrolls. The "Animate Transitions"
+ * toggle controls whether navigation uses an animated fade; that fade and all
+ * other programmatic motion honour the reduced-motion preference (dragging and
  * wheel scrolling are direct manipulation of user input, not animation).
  *
  * Icons are rasterised at runtime through the shared SVG pipeline
@@ -148,7 +150,14 @@ const GROUP_GAP = 18;
 const HEADING_LINE_HEIGHT = 1;
 
 const WHEEL_STEP = 64;
-const DRAG_THRESHOLD = 6;
+/**
+ * Pointer travel (px) tolerated during a press before it becomes a scroll
+ * drag. Trackpad clicks and touch taps routinely drift a few pixels, so a
+ * small drift must still count as a click; a deliberate scroll clearly
+ * exceeds this. Touch gets a larger tolerance than a mouse.
+ */
+const MOUSE_DRAG_THRESHOLD = 12;
+const TOUCH_DRAG_THRESHOLD = 18;
 
 const CARD_BG = 0x162216;
 const CARD_BG_HOVER = 0x264a26;
@@ -636,13 +645,18 @@ export class GymRouterScene extends Phaser.Scene {
     if (this.maxScroll <= 0) return;
 
     const delta = pointer.y - this.pointerStartY;
-    if (!this.dragging && Math.abs(delta) > DRAG_THRESHOLD) {
+    if (!this.dragging && pointer.getDistance() > this.dragThreshold(pointer)) {
       this.dragging = true;
     }
     if (this.dragging) {
       this.setScrollOffset(this.pointerStartScroll - delta);
     }
   };
+
+  /** Pointer-travel tolerance before a press is treated as a scroll drag. */
+  private dragThreshold(pointer: Phaser.Input.Pointer): number {
+    return pointer.wasTouch ? TOUCH_DRAG_THRESHOLD : MOUSE_DRAG_THRESHOLD;
+  }
 
   private readonly handlePointerUp = (): void => {
     this.justDragged = this.dragging;
