@@ -31,9 +31,13 @@
  *   (the outcome framing line) byte-for-byte.
  * - A resolved choice rewrites the act/clock/resource/beat panels, appends the
  *   journal row (the authored outcome prose, truncated to one display line by
- *   the shared helper) and writes a "you chose …" feedback line, plays
- *   `COMMON_SFX_KEYS.CARD_SWAP` and (when the act turns over)
- *   `COMMON_SFX_KEYS.TURN_CHANGE`.
+ *   the shared helper) and writes a "you chose …" feedback line, and plays
+ *   `COMMON_SFX_KEYS.CARD_SWAP`. When the act turns over it presents the act
+ *   boundary through the shared `presentSceneExit()` banner — the closing act,
+ *   the act's closing outcome word and the route ahead, sequenced title →
+ *   outcome → route from the layout's `sceneBanner` anchors and sounded with
+ *   `COMMON_SFX_KEYS.ROUND_END` — instead of the old `TURN_CHANGE` + feedback
+ *   line pair.
  * - Reaching an ending reveals the scored epilogue, plays
  *   `COMMON_SFX_KEYS.ROUND_END` + `COMMON_SFX_KEYS.SCORE_REVEAL` and pops the
  *   score above the ending title.
@@ -44,9 +48,10 @@
  *
  * Reduced motion is honoured throughout: SFX are suppressed (the project-wide
  * reduced-motion contract), the score pop is instant, the narration reveal is
- * applied synchronously and no tween is created. The textual channel is never
- * suppressed, so nothing is feedback-free — and with audio muted the prose is
- * still on screen.
+ * applied synchronously, the act-exit banner presents every field at once (the
+ * information is never omitted, only the sequencing is) and no tween is
+ * created. The textual channel is never suppressed, so nothing is feedback-free
+ * — and with audio muted the prose is still on screen.
  *
  * ## IP
  *
@@ -76,9 +81,16 @@ import { shakeIllegalMove } from '../../../src/ui/shakeIllegalMove';
 import { popTextOrIcon } from '../../../src/ui/popTextOrIcon';
 import {
   paginateProse,
+  presentSceneExit,
   revealNarration,
   DEFAULT_PROSE_PAGE_CHARS,
+  ResourceHud,
+  SCENE_EXIT_PRESENTATION_DEPTH,
+  formatResourceLabel,
   type NarrationRevealHandle,
+  type SceneExitOutcome,
+  type SceneExitPresentationHandle,
+  type SceneExitSoundPlayer,
 } from '../../../src/ui';
 import { COMMON_SFX_KEYS, SoundManager } from '../../../src/core-engine';
 import type { CommonSfxKey, SoundPlayer } from '../../../src/core-engine';
@@ -95,6 +107,7 @@ import {
   longErasureContentFromCsv,
   runJournal,
   LONG_ERASURE_ACTS,
+  type LongErasureAct,
   type LongErasureContent,
   type LongErasureEpilogue,
   type LongErasureOutcome,
@@ -111,11 +124,23 @@ export const OPTION_ANCHORS = ['option1', 'option2', 'option3', 'option4'] as co
 export const LONG_ERASURE_SFX_KEYS: readonly CommonSfxKey[] = [
   COMMON_SFX_KEYS.UI_CLICK,
   COMMON_SFX_KEYS.CARD_SWAP,
-  COMMON_SFX_KEYS.TURN_CHANGE,
   COMMON_SFX_KEYS.ILLEGAL_MOVE,
   COMMON_SFX_KEYS.ROUND_END,
   COMMON_SFX_KEYS.SCORE_REVEAL,
 ];
+
+/**
+ * The closing outcome word an act presents on this spike.
+ *
+ * A banner is presented only when the run **advanced** past an act, so the
+ * act's objective (reaching the next act) was met: `success`. The other two
+ * words are unreachable on this path and are not invented here — a run that
+ * fails the clock expires and one the player abandons closes, and neither
+ * turns an act. They become real once a playable scene consumes the
+ * episode-runner's `SceneExitRecord.outcome` (out of scope for the
+ * presentation slice; see `docs/ui-animations.md` → Gym precedent).
+ */
+export const ACT_EXIT_OUTCOME: SceneExitOutcome = 'success';
 
 /** Journal rows shown while playing, and on the closing screen. */
 const JOURNAL_PLAY_ROWS = 5;
@@ -179,6 +204,21 @@ export function setLongErasureSceneContent(
 export const LONG_ERASURE_EPISODE_MANIFEST = longErasureEpisodeManifest;
 
 /**
+ * Display labels for the manifest's declared resource set.
+ *
+ * Derived once from the committed keys (`hull` → `Hull`) and shared by the
+ * status-bar HUD and the closing screen's "left when the timeline closed"
+ * summary, so a label is spelled one way wherever a resource appears.
+ */
+export const LONG_ERASURE_RESOURCE_LABELS: Readonly<Record<string, string>> =
+  Object.fromEntries(
+    LONG_ERASURE_EPISODE_MANIFEST.resources.declared.map((key) => [
+      key,
+      formatResourceLabel(key),
+    ]),
+  );
+
+/**
  * The content this scene plays (parsed from `content/long-erasure.csv`, the
  * same file the content toolchain validates, bounded by the committed
  * manifest's `resources.bounds`).
@@ -187,15 +227,11 @@ export function longErasureSceneContent(): LongErasureContent {
   if (contentOverride !== null) return contentOverride;
   if (cachedContent === null) {
     cachedContent = longErasureContentFromCsv(longErasureCsv, {
+      episode: LONG_ERASURE_EPISODE_MANIFEST,
       bounds: LONG_ERASURE_EPISODE_MANIFEST.resources.bounds,
     });
   }
   return cachedContent;
-}
-
-/** Capitalise a declared resource key for display (`goodwill` → `Goodwill`). */
-function resourceLabel(key: string): string {
-  return key.charAt(0).toUpperCase() + key.slice(1);
 }
 
 /** The signed cost / benefit hint rendered beside an option label. */
@@ -236,6 +272,25 @@ export class GymLongErasureScene extends GymSceneBase {
   /** Audio backend wrapper (null in a headless environment with no sound). */
   private soundManager: SoundManager | null = null;
 
+  /** The live act-exit banner, or `null` when no act boundary is on screen. */
+  private sceneExitBanner: SceneExitPresentationHandle | null = null;
+
+  /**
+   * The banner's audio seam: the scene's own SFX channel.
+   *
+   * `presentSceneExit()` plays its key through this, so an act close goes
+   * through `playSfx()` — recorded for tests and suppressed under reduced
+   * motion — instead of a second, unobservable audio path. The helper only
+   * calls it on its sequenced path, so the reduced-motion instant path never
+   * plays (and never records) a key.
+   */
+  private readonly sceneExitSound: SceneExitSoundPlayer = {
+    play: (key: string) => {
+      this.playSfx(key as CommonSfxKey);
+      return true;
+    },
+  };
+
   /** SFX keys the scene has played, oldest first (observable for tests). */
   private readonly playedSfxKeys: string[] = [];
 
@@ -263,7 +318,7 @@ export class GymLongErasureScene extends GymSceneBase {
   // ── Rendered chrome (all positioned through SLL anchors) ──
   private actText!: Phaser.GameObjects.Text;
   private clockText!: Phaser.GameObjects.Text;
-  private resourcesText!: Phaser.GameObjects.Text;
+  private resourceHud!: ResourceHud;
   private beatText!: Phaser.GameObjects.Text;
   private titleText!: Phaser.GameObjects.Text;
   private effectText!: Phaser.GameObjects.Text;
@@ -292,7 +347,7 @@ export class GymLongErasureScene extends GymSceneBase {
     this.initHelp([
       {
         heading: 'Features',
-        body: 'A complete three-act branching narrative played through the generic @story-line engine. Every rule — the pressure clock, act gating, affordability filtering, successor drawing, the journal and the journey score — lives in the Phaser-free GymLongErasureGame module; this scene only renders that state and forwards your choice back to it. The narrative panel above the options shows the beat’s authored context paragraph; the consequence of your choice is narrated into that panel (a shared reveal helper with a common sound, instant under reduced motion), and the closing screen carries the ending’s authored epilogue. The journey score credits an act only when the voyage records a choice made in it, so abandoning the voyage from Act II ends with the arc it actually played rather than the full arc. Prose longer than the panel is never cut silently: a [ more… ] control reveals the remainder.',
+        body: 'A complete three-act branching narrative played through the generic @story-line engine. Every rule — the pressure clock, act gating, affordability filtering, successor drawing, the journal and the journey score — lives in the Phaser-free GymLongErasureGame module; this scene only renders that state and forwards your choice back to it. An act boundary is presented, not swapped: the closing act, its closing outcome and the route ahead appear through the shared act-exit banner (the same information is shown at once under reduced motion). The narrative panel above the options shows the beat’s authored context paragraph; the consequence of your choice is narrated into that panel (a shared reveal helper with a common sound, instant under reduced motion), and the closing screen carries the ending’s authored epilogue. The journey score credits an act only when the voyage records a choice made in it, so abandoning the voyage from Act II ends with the arc it actually played rather than the full arc. Prose longer than the panel is never cut silently: a [ more… ] control reveals the remainder.',
       },
       {
         heading: 'The story',
@@ -304,7 +359,7 @@ export class GymLongErasureScene extends GymSceneBase {
       },
       {
         heading: 'Controls',
-        body: 'Click an option label to take it. The act, clock, resources, beat, narrative and journal panels update on every choice, and a feedback line names what you just did. [ more… ] pages over-long prose (first pointer input also skips the reveal). [ Begin a new survey ] starts the same deterministic run again from the first beat. The help panel (this slide-out) documents the rules and the IP statement.',
+        body: 'Click an option label to take it. The act, clock, resources, beat, narrative and journal panels update on every choice, and a feedback line names what you just did. The status bar’s resource row is the shared ResourceHud: every declared key’s label, current value and maximum (for example Morale 5 / 8), a printed full or empty marker at a declared edge, and the word irreversible beside hull — the one key that is losses only — so the economy reads without relying on colour. [ more\u2026 ] pages over-long prose (first pointer input also skips the reveal). [ Begin a new survey ] starts the same deterministic run again from the first beat. The help panel (this slide-out) documents the rules and the IP statement.',
       },
       {
         heading: 'Original setting — no third-party IP',
@@ -320,9 +375,12 @@ export class GymLongErasureScene extends GymSceneBase {
     this.buildChrome();
     this.startRun();
 
-    // A reveal in flight owns a timer and input listeners; release both when
-    // the scene shuts down so nothing writes into a destroyed scene.
-    this.events.once('shutdown', () => this.destroyReveal());
+    // A reveal or a banner in flight owns a timer and input listeners; release
+    // both when the scene shuts down so nothing writes into a destroyed scene.
+    this.events.once('shutdown', () => {
+      this.destroyReveal();
+      this.destroySceneExitBanner();
+    });
   }
 
   // ── Public testing helpers ───────────────────────────────────
@@ -378,6 +436,16 @@ export class GymLongErasureScene extends GymSceneBase {
     return [...this.playedSfxKeys];
   }
 
+  /** The shared resource HUD rendering the declared economy. @internal */
+  getResourceHud(): ResourceHud {
+    return this.resourceHud;
+  }
+
+  /** The resource HUD's rendered item texts, in declaration order. @internal */
+  getResourceHudTexts(): string[] {
+    return this.resourceHud.getItems().map((item) => item.text.text);
+  }
+
   /** Every text currently rendered in the option/epilogue area. @internal */
   getOptionAreaTexts(): string[] {
     return this.optionTexts.map((text) => text.text);
@@ -386,6 +454,35 @@ export class GymLongErasureScene extends GymSceneBase {
   /** Take a choice exactly as clicking its label would. @internal */
   chooseByLabel(label: string): void {
     this.applyChoice(label);
+  }
+
+  /** The live act-exit banner handle, or `null` when none is presented. @internal */
+  getSceneExitBanner(): SceneExitPresentationHandle | null {
+    return this.sceneExitBanner;
+  }
+
+  /**
+   * The banner fields currently **visible** on screen, in creation order.
+   *
+   * Reads the rendered text objects at the banner's depth, so a test observes
+   * what the player sees (the sequenced steps) rather than only the plan.
+   * @internal
+   */
+  getSceneExitBannerTexts(): string[] {
+    const children = (this.children?.list ?? []) as Phaser.GameObjects.Text[];
+    return children
+      .filter(
+        (child) =>
+          child.type === 'Text' &&
+          child.depth === SCENE_EXIT_PRESENTATION_DEPTH &&
+          child.visible === true,
+      )
+      .map((child) => child.text);
+  }
+
+  /** Dismiss the live banner now, exactly as a click or key press would. @internal */
+  skipSceneExitBanner(): void {
+    this.sceneExitBanner?.skip();
   }
 
   /** Restart the run, exactly as clicking [ Begin a new survey ] would. @internal */
@@ -419,9 +516,24 @@ export class GymLongErasureScene extends GymSceneBase {
       fontSize: '15px',
     }).setOrigin(0, 0.5);
 
-    this.resourcesText = createHudText(this, resources.x, resources.y, '', '#aaccaa', {
-      fontSize: '14px',
-    }).setOrigin(1, 0.5);
+    // The declared economy renders through the shared HUD at the SLL-resolved
+    // `statusBar.resources` anchor. Every declaration — keys, labels, bounds and
+    // the irreversible subset — is read from the committed manifest, never
+    // copied; `render()` pushes the live run's values through `setResources`.
+    // No `soundManager`/`sfx`: the choice that changes the economy already
+    // plays CARD_SWAP in `applyChoice`, and the HUD's value pop is that same
+    // action's visual partner — wiring a second key would double-play it.
+    this.resourceHud = new ResourceHud(this, {
+      x: resources.x,
+      y: resources.y,
+      align: 'right',
+      declaredKeys: LONG_ERASURE_EPISODE_MANIFEST.resources.declared,
+      resources: LONG_ERASURE_EPISODE_MANIFEST.resources.start,
+      labels: LONG_ERASURE_RESOURCE_LABELS,
+      bounds: LONG_ERASURE_EPISODE_MANIFEST.resources.bounds,
+      irreversible: LONG_ERASURE_EPISODE_MANIFEST.resources.irreversible,
+      reducedMotion: this.reducedMotion,
+    });
 
     this.beatText = createHudText(this, beat.x, beat.y, '', '#7799bb', {
       fontSize: '14px',
@@ -529,6 +641,7 @@ export class GymLongErasureScene extends GymSceneBase {
   /** Start a fresh deterministic run and render it. */
   private startRun(): void {
     this.destroyReveal();
+    this.destroySceneExitBanner();
     this.pendingOutcomeProse = null;
     this.run = createLongErasureRun(LONG_ERASURE_SCENE_SEED, longErasureSceneContent());
     this.feedbackText.setColor('#ffff99');
@@ -552,6 +665,8 @@ export class GymLongErasureScene extends GymSceneBase {
     try {
       const next = chooseOption(before, label);
       this.run = next;
+      // The banner presented at the previous act boundary has served its beat.
+      this.destroySceneExitBanner();
       this.playSfx(COMMON_SFX_KEYS.CARD_SWAP);
 
       // The consequence, as authored for the option the player took. It is
@@ -565,8 +680,11 @@ export class GymLongErasureScene extends GymSceneBase {
 
       const actTurned = next.act !== before.act;
       if (actTurned && next.act !== 'Ending') {
-        this.playSfx(COMMON_SFX_KEYS.TURN_CHANGE);
-        this.announce(`Act ${next.act} begins — you chose "${label}".`, '#88ddff');
+        // Present the boundary, don't just announce it: the shared helper
+        // sequences the act that closed, the closing outcome word and the
+        // route ahead, and sounds the act close (`ROUND_END`) itself.
+        this.presentActExit(before.act, next);
+        this.announce(`You chose "${label}".`, '#ffff99');
       } else if (isComplete(next) && next.outcome === 'expired') {
         this.announce('The clock runs out — the beat could not be played.', '#ffaa66');
       } else {
@@ -583,6 +701,42 @@ export class GymLongErasureScene extends GymSceneBase {
           : 'That choice is no longer available.',
       );
     }
+  }
+
+  /**
+   * Present the act boundary the player's choice just crossed.
+   *
+   * The shared `presentSceneExit()` helper owns the banner: the act that just
+   * closed, the act's closing outcome word and the route ahead (the act and
+   * beat that now open), sequenced title → outcome → route from the layout's
+   * `sceneBanner` anchors. This replaces the old `TURN_CHANGE` + `announce()`
+   * pair; the helper sounds the act close (`ROUND_END`) and the feedback line
+   * keeps the choice's own line. The spike has acts but no scenes, so
+   * `sceneTitle` is omitted — the slot fills once a game has scene-exit data
+   * (`docs/ui-animations.md`).
+   */
+  private presentActExit(
+    closedAct: LongErasureAct,
+    next: LongErasureState,
+  ): void {
+    this.destroySceneExitBanner();
+    this.sceneExitBanner = presentSceneExit(this, {
+      actTitle: `Act ${closedAct}`,
+      outcome: ACT_EXIT_OUTCOME,
+      route: `Act ${next.act} — ${next.currentCard.name}`,
+      // No pixel here: the helper resolves each field from the layout's
+      // `sceneBanner` zone, so a re-tuned layout moves the banner with it.
+      resolveAnchor: (name) => resolveAnchor('sceneBanner', name),
+      reducedMotion: this.reducedMotion,
+      soundManager: this.sceneExitSound,
+      actClosed: true,
+    });
+  }
+
+  /** Tear down the live act-exit banner (idempotent; a no-op when none is up). */
+  private destroySceneExitBanner(): void {
+    this.sceneExitBanner?.destroy();
+    this.sceneExitBanner = null;
   }
 
   /** Show a refused choice: textual reason + reason toast + illegal SFX. */
@@ -639,7 +793,10 @@ export class GymLongErasureScene extends GymSceneBase {
   private render(): void {
     this.actText.setText(this.run.act === 'Ending' ? 'Ending' : `Act ${this.run.act}`);
     this.clockText.setText(`Clock ${this.run.clock}/${this.run.clockMax}`);
-    this.resourcesText.setText(this.resourcesLine(this.run.resources));
+    // Keep the HUD's update path aligned with the scene's resolved preference
+    // (it can be toggled at runtime) before pushing the new bag.
+    this.resourceHud.setReducedMotion(this.reducedMotion);
+    this.resourceHud.setResources(this.run.resources);
 
     this.clearOptionArea();
     if (isComplete(this.run)) {
@@ -778,7 +935,7 @@ export class GymLongErasureScene extends GymSceneBase {
     const lines = [
       `Journey score: ${score.total} / 100 — ${score.label}`,
       `Acts: ${acts}    Choices: ${score.choiceCount}    Cost paid: ${score.costPaid}`,
-      `Left when the timeline closed: ${this.resourcesLine(score.resourcesLeft)}`,
+      `Left when the timeline closed: ${this.resourcesSummary(score.resourcesLeft)}`,
     ];
 
     lines.slice(0, OPTION_ANCHORS.length - 1).forEach((line, index) => {
@@ -823,10 +980,20 @@ export class GymLongErasureScene extends GymSceneBase {
     this.optionTexts = [];
   }
 
-  /** One-line resource summary in the content's declared key order. */
-  private resourcesLine(resources: Readonly<Record<string, number>>): string {
-    return this.run.content.resources
-      .map((key) => `${resourceLabel(key)} ${resources[key] ?? 0}`)
+  /**
+   * One-line resource summary in the manifest's declared key order.
+   *
+   * The closing screen is plain text, not a second HUD: it shares the HUD's
+   * derived label map so a key is spelled the same on both surfaces, and prints
+   * only the values (no bounds or markers) because the voyage is over.
+   */
+  private resourcesSummary(
+    resources: Readonly<Record<string, number>>,
+  ): string {
+    return LONG_ERASURE_EPISODE_MANIFEST.resources.declared
+      .map(
+        (key) => `${LONG_ERASURE_RESOURCE_LABELS[key]} ${resources[key] ?? 0}`,
+      )
       .join(' · ');
   }
 }

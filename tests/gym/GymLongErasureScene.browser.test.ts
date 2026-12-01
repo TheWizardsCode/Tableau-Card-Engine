@@ -25,14 +25,20 @@ import Phaser from 'phaser';
 import {
   GymLongErasureScene,
   LONG_ERASURE_EPISODE_MANIFEST,
+  LONG_ERASURE_RESOURCE_LABELS,
   NARRATIVE_PANEL_PAGE_CHARS,
   OPTION_ANCHORS,
   longErasureSceneContent,
   setLongErasureSceneContent,
 } from '../../example-games/gym/scenes/GymLongErasureScene';
 import { longErasureContentFromCsv } from '../../example-games/gym/GymLongErasureGame';
+import { DEFAULT_VIEWPORT } from '../../example-games/gym/scenes/GymConstants';
 import { GYM_LONG_ERASURE_KEY } from '../../example-games/gym/GymRegistry';
+import longErasureLayoutJson from '../../example-games/gym/layouts/gym-long-erasure.layout.json';
+import { RESOURCE_HUD_MARKERS } from '../../src/ui';
 import { COMMON_SFX_KEYS } from '../../src/core-engine';
+import { anchorPoint } from '../../src/ui/screen-layout';
+import { parseScreenLayoutDocument } from '../../src/ui/screen-layout-schema';
 import { waitForScene } from '../helpers/waitForScene';
 
 /** The prose the injected fixture authors, used by the panel/outcome tests. */
@@ -44,7 +50,31 @@ const AUTHORED_EPILOGUE =
 
 /** Column shape of the Long Erasure content, with prose authored. */
 const PROSE_HEADER =
-  'id,name,effect,options,storylineId,storylineTitle,resources,act,clockCost,context,epilogue';
+  'id,name,effect,options,storylineId,storylineTitle,resources,context,epilogue';
+
+/**
+ * The fixture's episode beat sheet.
+ *
+ * Act membership and pacing are manifest data (G10 retired the CSV columns),
+ * so the in-browser fixture carries its own minimal manifest slice.
+ */
+const PROSE_EPISODE = {
+  acts: [
+    { order: 1, scenes: [{ beats: [{ cardId: 'le-t-open', clockCost: 1 }] }] },
+    {
+      order: 2,
+      scenes: [
+        {
+          beats: [
+            { cardId: 'le-t-log', clockCost: 1 },
+            { cardId: 'le-t-rally', clockCost: 1 },
+          ],
+        },
+      ],
+    },
+  ],
+  endings: ['le-t-end'],
+};
 
 /**
  * Builds a small playable Long Erasure content file.
@@ -66,10 +96,10 @@ function proseCsv(options: {
 
   return [
     PROSE_HEADER,
-    `le-t-open,The First Unwriting,An opening happens.,"Log the erasure|le-t-log#says=${outcome};Rally the crew|le-t-rally#says=You raise your voice.",long-erasure,The Long Erasure,${resources},I,1,"${context}",`,
-    `le-t-log,The Gauge,The gauge reads zero.,"Seal the hatch|le-t-end#says=The hatch seals behind you.",long-erasure,The Long Erasure,${resources},II,1,,"${epilogue}"`,
-    `le-t-rally,The Rally,Voices in the dark.,"Follow them|le-t-end",long-erasure,The Long Erasure,${resources},II,1,,`,
-    `le-t-end,Morning,The loom stops.,,long-erasure,The Long Erasure,${resources},Ending,1,,"${epilogue}"`,
+    `le-t-open,The First Unwriting,An opening happens.,"Log the erasure|le-t-log#says=${outcome};Rally the crew|le-t-rally#says=You raise your voice.",long-erasure,The Long Erasure,${resources},"${context}",`,
+    `le-t-log,The Gauge,The gauge reads zero.,"Seal the hatch|le-t-end#says=The hatch seals behind you.",long-erasure,The Long Erasure,${resources},,"${epilogue}"`,
+    `le-t-rally,The Rally,Voices in the dark.,"Follow them|le-t-end",long-erasure,The Long Erasure,${resources},,`,
+    `le-t-end,Morning,The loom stops.,,long-erasure,The Long Erasure,${resources},,"${epilogue}"`,
   ].join('\n');
 }
 
@@ -78,10 +108,10 @@ function bareCsv(): string {
   const resources = '"hull,morale,stores,goodwill,charge"';
   return [
     PROSE_HEADER,
-    `le-t-open,The First Unwriting,An opening happens.,"Log the erasure|le-t-log;Rally the crew|le-t-rally",long-erasure,The Long Erasure,${resources},I,1,,`,
-    `le-t-log,The Gauge,The gauge reads zero.,"Seal the hatch|le-t-end",long-erasure,The Long Erasure,${resources},II,1,,`,
-    `le-t-rally,The Rally,Voices in the dark.,"Follow them|le-t-end",long-erasure,The Long Erasure,${resources},II,1,,`,
-    `le-t-end,Morning,The loom stops.,,long-erasure,The Long Erasure,${resources},Ending,1,,`,
+    `le-t-open,The First Unwriting,An opening happens.,"Log the erasure|le-t-log;Rally the crew|le-t-rally",long-erasure,The Long Erasure,${resources},,`,
+    `le-t-log,The Gauge,The gauge reads zero.,"Seal the hatch|le-t-end",long-erasure,The Long Erasure,${resources},,`,
+    `le-t-rally,The Rally,Voices in the dark.,"Follow them|le-t-end",long-erasure,The Long Erasure,${resources},,`,
+    `le-t-end,Morning,The loom stops.,,long-erasure,The Long Erasure,${resources},,`,
   ].join('\n');
 }
 
@@ -143,7 +173,9 @@ describe('GymLongErasureScene browser test', () => {
 
   async function bootScene(csv?: string): Promise<GymLongErasureScene> {
     setLongErasureSceneContent(
-      csv === undefined ? null : longErasureContentFromCsv(csv),
+      csv === undefined
+        ? null
+        : longErasureContentFromCsv(csv, { episode: PROSE_EPISODE }),
     );
 
     const container = document.createElement('div');
@@ -192,6 +224,151 @@ describe('GymLongErasureScene browser test', () => {
     expect(scene.getEpilogue()).toBeNull();
   });
 
+  it('renders the declared economy through the shared ResourceHud', async () => {
+    const scene = await bootScene();
+    const hud = scene.getResourceHud();
+
+    // Exactly one labelled item per declared key, in declaration order.
+    expect(hud.getItems().map((item) => item.key)).toEqual([
+      ...LONG_ERASURE_EPISODE_MANIFEST.resources.declared,
+    ]);
+    expect(hud.getItems().map((item) => item.label)).toEqual(
+      LONG_ERASURE_EPISODE_MANIFEST.resources.declared.map(
+        (key) => LONG_ERASURE_RESOURCE_LABELS[key],
+      ),
+    );
+
+    // Bounded keys print `value / max`; hull sits at its maximum and is the
+    // declared irreversible key, while goodwill sits at its minimum. Both
+    // markers are printed words, so the state survives without colour.
+    expect(scene.getResourceHudTexts()).toEqual([
+      `Hull 5 / 5 ${RESOURCE_HUD_MARKERS.full} ${RESOURCE_HUD_MARKERS.irreversible}`,
+      'Morale 5 / 8',
+      'Stores 4 / 6',
+      `Goodwill 0 / 5 ${RESOURCE_HUD_MARKERS.empty}`,
+      'Charge 2 / 4',
+    ]);
+  });
+
+  it('positions the ResourceHud right-aligned at the status-bar anchor', async () => {
+    const scene = await bootScene();
+    const parsed = parseScreenLayoutDocument(longErasureLayoutJson);
+    expect(parsed.valid).toBe(true);
+    if (!parsed.valid) return;
+
+    const anchor = anchorPoint(
+      parsed.layout,
+      'statusBar',
+      'resources',
+      DEFAULT_VIEWPORT,
+      1,
+    );
+    const hud = scene.getResourceHud();
+    const items = hud.getItems();
+    const last = items[items.length - 1];
+
+    // The block ends on the SLL anchor (no literal coordinate is involved).
+    expect(hud.gameObject.x + last.text.x + last.text.width).toBeCloseTo(
+      anchor.x,
+      0,
+    );
+    expect(hud.gameObject.y).toBeCloseTo(anchor.y, 6);
+  });
+
+  it('updates the HUD values through the component after a choice', async () => {
+    const scene = await bootScene();
+    expect(scene.getResourceHudTexts()[2]).toBe('Stores 4 / 6');
+
+    // `Log the erasure` pays one store; no other declared key moves.
+    scene.chooseByLabel('Log the erasure');
+
+    const texts = scene.getResourceHudTexts();
+    expect(texts[2]).toBe('Stores 3 / 6');
+    expect(texts[1]).toBe('Morale 5 / 8');
+  });
+
+  it('presents the act boundary through the scene-exit banner (AC3, AC5)', async () => {
+    const scene = await bootScene();
+    scene.setReducedMotionProperty(false);
+    // No banner until an act is actually crossed.
+    expect(scene.getSceneExitBanner()).toBeNull();
+
+    playRoute(scene, [
+      'Log the erasure',
+      'Transmit the warning',
+      'Shelter in the dead zone',
+    ]);
+
+    // Act I → Act II: the banner opens on the act that closed, and the plan
+    // sequences the outcome word and the route ahead after it.
+    const banner = scene.getSceneExitBanner();
+    expect(banner).not.toBeNull();
+    expect(banner!.plan.instant).toBe(false);
+    expect(banner!.plan.steps.map((step) => step.key)).toEqual([
+      'title',
+      'outcome',
+      'route',
+    ]);
+    expect(scene.getSceneExitBannerTexts()).toEqual(['Act I']);
+
+    // The banner, not the feedback line, carries the act news.
+    expect(scene.getFeedbackText()).toBe(
+      'You chose "Shelter in the dead zone".',
+    );
+    expect(scene.getPlayedSfxKeys()).toContain(COMMON_SFX_KEYS.ROUND_END);
+    expect(scene.getPlayedSfxKeys()).not.toContain(
+      COMMON_SFX_KEYS.TURN_CHANGE,
+    );
+
+    // A click/key press reveals every field at once (no further animation) and
+    // the spike has no scene titles, so the slot stays empty.
+    scene.skipSceneExitBanner();
+    expect(scene.getSceneExitBannerTexts()).toEqual([
+      'Act I',
+      'success',
+      'Act II — The Dead Zone',
+    ]);
+  });
+
+  it('shows the whole act banner instantly under reduced motion (AC5)', async () => {
+    const scene = await bootScene();
+    scene.setReducedMotionProperty(true);
+
+    playRoute(scene, [
+      'Log the erasure',
+      'Transmit the warning',
+      'Shelter in the dead zone',
+    ]);
+
+    // Reduced motion removes the sequencing, never the information: every
+    // field is on screen immediately and no SFX is played.
+    const banner = scene.getSceneExitBanner();
+    expect(banner?.plan.instant).toBe(true);
+    expect(scene.getSceneExitBannerTexts()).toEqual([
+      'Act I',
+      'success',
+      'Act II — The Dead Zone',
+    ]);
+    expect(scene.getPlayedSfxKeys()).toEqual([]);
+  });
+
+  it('clears the act banner when the next beat takes over (AC5)', async () => {
+    const scene = await bootScene();
+    scene.setReducedMotionProperty(true);
+    playRoute(scene, [
+      'Log the erasure',
+      'Transmit the warning',
+      'Shelter in the dead zone',
+    ]);
+    expect(scene.getSceneExitBanner()).not.toBeNull();
+
+    // The next playable beat replaces the boundary announcement: no orphaned
+    // banner text, no handle left behind.
+    scene.chooseByLabel('Ration the stores');
+    expect(scene.getSceneExitBanner()).toBeNull();
+    expect(scene.getSceneExitBannerTexts()).toEqual([]);
+  });
+
   it('plays Act I → Act II → Act III → scored reset epilogue (AC7)', async () => {
     const scene = await bootScene();
 
@@ -212,6 +389,15 @@ describe('GymLongErasureScene browser test', () => {
     expect(rendered).toContain(`Journey score: ${score.total} / 100 — ${score.label}`);
     expect(rendered).toContain(`Choices: ${score.choiceCount}`);
     expect(rendered).toContain('[ Begin a new survey ]');
+
+    // The "left when the timeline closed" summary shares the HUD's derived
+    // label map, so a resource key is spelled the same on both surfaces.
+    const summary = scene
+      .getOptionAreaTexts()
+      .find((line) => line.startsWith('Left when the timeline closed:'));
+    expect(summary).toBeDefined();
+    expect(summary).toContain(`${LONG_ERASURE_RESOURCE_LABELS.hull} `);
+    expect(summary).toContain(`${LONG_ERASURE_RESOURCE_LABELS.goodwill} `);
 
     // The journey is scored, not won/lost: the band label is the module's.
     expect(score.total).toBeGreaterThan(0);

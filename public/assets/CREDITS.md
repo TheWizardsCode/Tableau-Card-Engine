@@ -164,6 +164,20 @@ Files (in `cards/lost-cities/`):
 
 Notes: Icons are vector SVGs authored for the project. See `public/assets/sushi-go/STYLE.md` for style and regeneration notes.
 
+## Gym Index Icons (in-house)
+
+One monochrome line icon per Gym demo scene, shown on the Gym router index page
+(`GymRouterScene`) so each engine-feature demo is recognisable at a glance.
+
+- **Source**: Original in-house authored SVGs (no external assets or tracing)
+- **Files**: `public/assets/gym-icons/*.svg` (one per catalogue entry), plus `placeholder.svg` for a missing icon
+- **License**: CC0-1.0 / Public Domain (original in-house artwork)
+- **Style**: 32×32 viewBox, 2 px `#aaddaa` stroke, round caps/joins, no fills except tiny accent dots
+- **Wiring**: `GymSceneEntry.iconKey` in `example-games/gym/GymRegistry.ts`; the path helper is `getGymSceneIconPath()` and the router rasterises icons through `fetchSvgText` → `rasteriseSvgToTexture` → `getOrCreateTexture` (`src/core-engine/SvgHelpers.ts`)
+
+Adding a scene icon: drop `<iconKey>.svg` into `public/assets/gym-icons/`, set
+`iconKey` on the catalogue entry, and credit it above.
+
 ## Audio Sound Effects — Lost Cities
 
 12 expedition-themed WAV sound effects generated for the Lost Cities game:

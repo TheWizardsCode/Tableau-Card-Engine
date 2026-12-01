@@ -1760,10 +1760,13 @@ nothing. The committed Gym artefacts (`example-games/gym/content/storyline-manif
 
 The Gym ships two content files: the original demo (`storylines.csv`, the
 `gym` adapter) and `long-erasure.csv` (the `long-erasure` adapter — the
-three-act story-line spike, with `act` / `clockCost` game columns and the
-`hull,morale,stores,goodwill,charge` declared resource set). The two files are
-independent: `long-erasure.csv` uses its own storyline id, so the shipped demo
-rows and their committed options-parity goldens are untouched.
+three-act story-line spike, with the `hull,morale,stores,goodwill,charge`
+declared resource set and optional `context` / `epilogue` prose columns). Act
+membership and pacing are **not** CSV columns: they come from the episode
+manifest (`long-erasure-episode.json`, `acts[].scenes[].beats[]` and
+`beat.clockCost`). The two files are independent: `long-erasure.csv` uses its
+own storyline id, so the shipped demo rows and their committed options-parity
+goldens are untouched.
 
 The full game design built on this toolkit is the *Long Erasure* GDD
 ([`docs/design/storyline-game-gdd.md`](design/storyline-game-gdd.md)): the
@@ -1803,14 +1806,14 @@ cell, and `#when` repeats for an ordered rule list:
 
 | Attribute | Authored example | Meaning |
 |---|---|---|
-| `#cost` | `#cost=stores:1,goodwill:1` | Affordability gate + real payment at resolution (the presenting layer filters with `isOptionAffordable`; the Long Erasure run does). |
+| `#cost` | `#cost=stores:1,goodwill:1` | Affordability gate + real payment at resolution (the presenting layer filters with `isOptionAffordable`; the Long Erasure run does). A game that wants the door **shown disabled with its price** sets `affordabilityPolicy: 'surface'` on `createStorylineSystem` (or passes `{ affordabilityPolicy: 'surface' }` to one compile): every option is kept with a computed `affordability` shortfall, and resolution refuses it until it is paid. |
 | `#extra` | `#extra=morale:+2` | Resource gain applied on resolution. |
 | `#when` | `#when=charge>=2>le-iii-ahead` | Ordered conditional successor rule (first match wins; empty successor ends the chain). |
 
 A real row from `long-erasure.csv` (record 2, quoted verbatim):
 
 ```csv
-le-i-open,The First Unwriting,A volume of space stops having happened and the ship's charts forget it with it.,"Log the erasure|le-i-log#cost=stores:1#says=You spend a store of paper and power writing down a volume that no longer exists. The log is exact, and the charts stay blank where it used to be.;Rally the survey crew|le-i-rally#extra=morale:1#says=You call the crew to the observation deck and name what you all just saw. They go back to their stations steadier than they left them.",long-erasure,The Long Erasure,"hull,morale,stores,goodwill,charge",I,1,"The survey vessel Ashlight holds station at the edge of a volume that has stopped having happened, which the crew call the Unwriting. Your charts no longer agree with the stars ahead, and the mechanism behind it, the Revision Loom, is still turning past the last fix. Archivist Vane's voice arrives, polite and unhurried. Whatever is erased next, you must decide what the record is worth.",
+le-i-open,The First Unwriting,A volume of space stops having happened and the ship's charts forget it with it.,"Log the erasure|le-i-log#cost=stores:1#says=You spend a store of paper and power writing down a volume that no longer exists. The log is exact, and the charts stay blank where it used to be.;Rally the survey crew|le-i-rally#extra=morale:1#says=You call the crew to the observation deck and name what you all just saw. They go back to their stations steadier than they left them.",long-erasure,The Long Erasure,"hull,morale,stores,goodwill,charge","The survey vessel Ashlight holds station at the edge of a volume that has stopped having happened, which the crew call the Unwriting. Your charts no longer agree with the stars ahead, and the mechanism behind it, the Revision Loom, is still turning past the last fix. Archivist Vane's voice arrives, polite and unhurried. Whatever is erased next, you must decide what the record is worth.",
 ```
 
 The `resources` column declares the keys a card's attributes may name
@@ -1825,7 +1828,9 @@ writer iterates without reading engine code. The author CLI accepts the same fie
 
 All of it is documented in
 [Core: Generic Story-Line System → Authoring options in CSV](core-engine/story-line.md#authoring-options-in-csv)
-(grammar, worked example, diagnostics).
+(grammar, worked example, diagnostics), and the surfaced-affordability policy
+(requirement objects, the refusal guarantee) in
+[→ Surfaced affordability](core-engine/story-line.md#surfaced-affordability-the-requirement-object).
 
 ### Authoring prose in CSV
 
@@ -4324,6 +4329,76 @@ render consistently above gameplay content across all example games.
 | Illegal-move reason toast    | 1900   | Transient rejection explanation            |
 | Game-state overlays          | 2000   | Win, loss, game-over, round-end overlays   |
 
+### Keyboard Navigation (Choice Lists and Overlay Focus)
+
+The shared keyboard contract for story-line and other choice-driven games lives
+in [`src/ui/keyboard-navigation.ts`](../src/ui/keyboard-navigation.ts)
+(`CG-0MWR0BKIT0084ZID`; GDD G11 / gap B7). Two additive helpers replace the
+per-scene `keydown` listeners games used to hand-roll:
+
+| Helper | Contract |
+|--------|----------|
+| `attachChoiceNavigation(scene, { count, onChoose, onHighlight?, keys?, keyboard?, lifecycle?, isBlocked? })` | `1`–`9` select an in-range option (highlight **and** choose); ArrowUp/ArrowLeft and ArrowDown/ArrowRight move the highlight with wrap; Enter/Space activate the highlight. Inert while a managed overlay is open, while `isBlocked()` returns `true`, and after disposal. |
+| `attachOverlayFocus(scene, focusables, { onEscape, onFocusChange?, keyboard?, lifecycle? })` | Tab/Shift+Tab traverse the supplied `OverlayFocusable[]` in list order with wrap; Enter/Space call the focused item's `onActivate()`; Escape calls `onEscape()` **only** for the topmost managed overlay. Attaching focuses index `0` and calls `setFocusVisual(true)`. |
+
+Both helpers return an **idempotent disposer** and also tear down on the scene's
+`shutdown` event. They own the key wiring and focus bookkeeping; the game owns
+the artwork.
+
+```ts
+import {
+  attachChoiceNavigation,
+  attachOverlayFocus,
+} from '@ui/keyboard-navigation';
+
+// A choice list: digits and arrows drive the same highlight.
+const disposeChoices = attachChoiceNavigation(scene, {
+  count: options.length,
+  onHighlight: (index) => highlightRow(index),
+  onChoose: (index) => resolveChoice(index),
+});
+
+// An open modal: Tab walks the controls, Enter activates, Escape closes it.
+const buttons = [continueButton, saveButton, quitButton];
+const disposeFocus = attachOverlayFocus(
+  scene,
+  buttons.map((button) => ({
+    onActivate: () => button.activate(),
+    setFocusVisual: (focused) => button.setFocused(focused),
+  })),
+  {
+    onEscape: () => dialog.close(),
+    onFocusChange: (index) => renderFocus(index),
+  },
+);
+
+// Later, when the overlay closes: one teardown path, no leaked listeners.
+disposeFocus();
+```
+
+**Focus order and the Escape stack.** Overlay frames form a shared stack: the
+most recently attached frame is topmost and alone handles keys, so a lower modal
+never steals Tab, activation or Escape. Attaching an overlay frame makes
+`attachChoiceNavigation` inert (`isManagedOverlayOpen()`), and with no frame
+attached the helpers do **not** observe Escape at all — `SettingsPanel`'s
+default `Escape` toggle keeps working (GDD §3.2 rule 3).
+
+**Visible focus is mandatory.** `setFocusVisual(focused)` is called `true` on the
+newly focused item and `false` on the item losing focus (including on disposal),
+and `onFocusChange(index)` reports the index so a game can render its own cue.
+Nothing animates, so reduced motion is a no-op and the keyboard path is
+identical under it.
+
+**Headless-testable by construction.** Keyboard and scene lifecycle access go
+through injectable `{ on, off }` seams (`KeyboardSeam`, `LifecycleSeam`) that
+default to `scene.input.keyboard` and `scene.events` — the same pattern as
+`revealNarration()`. A null scene or a scene with no keyboard plugin never
+throws. The module uses Phaser as a **type-only** import and is listed in the
+node-safe manifest (`src/ui/node-safe-modules.ts`), so downstream game unit
+suites can import `@ui/keyboard-navigation` under plain Node. The pure reducers
+`resolveChoiceKeyAction()`, `resolveOverlayKeyAction()` and `wrapIndex()` expose
+the wrap/range rules without a scene.
+
 ### Full Component Reference
 
 For comprehensive documentation covering all shared HUD components
@@ -5171,6 +5246,7 @@ The `SettingsPanel` class provides a slide-in right sidebar with controls for:
 - Reduced motion toggle
 - Configurable End Turn keybind
 - Difficulty selector (when `difficultyNames` provided)
+- Full / Concise verbosity selector (when `hasVerbosity` provided)
 - Game-supplied toggles (when `extraToggles` provided)
 
 ```typescript
@@ -5216,7 +5292,44 @@ const settingsPanel = new SettingsPanel(this, {
   the panel may be showing.
 - **Optional.** Omit `extraToggles` and the panel renders exactly the built-in
   controls, so existing callers are unaffected. `CardGameScene.initSettingsPanel`
-  forwards it as its last parameter.
+  forwards it as its second-to-last parameter (before `hasVerbosity`).
+
+#### Shared verbosity preference (`hasVerbosity`)
+
+Narration-bearing games share a **Full / Concise** reading preference that
+persists across games and sessions, exactly like tooltips and reduced motion.
+The engine owns the storage and the panel control; what `Concise` suppresses is
+**game-owned** behaviour (auxiliary feedback lines, an inline journal ticker —
+never authored prose).
+
+```typescript
+import { SettingsPanel } from '@ui';
+import { getVerbosity, setVerbosity, type Verbosity } from '@ui/SettingsStore';
+
+const settingsPanel = new SettingsPanel(this, {
+  soundManager: this.soundManager,
+  hasVerbosity: true, // opt-in: narration-free games omit this
+});
+
+// Consumers read the preference at render time (no live event):
+const verbosity: Verbosity = getVerbosity(); // 'full' | 'concise'
+```
+
+- **`getVerbosity(storage?)`** returns `'full' | 'concise'`, defaulting to
+  `'full'` when nothing is stored, storage is unavailable, or the stored value
+  is not a known level (`VERBOSITY_DEFAULT`).
+- **`setVerbosity(value, storage?)`** persists under `tce-verbosity` (the
+  `getTooltips`/`setTooltips` shape: omitting `storage` uses
+  `globalThis.localStorage`, passing `null` disables access).
+- **Panel control:** when `hasVerbosity: true`, a two-option **Full** /
+  **Concise** selector renders in the Display section (the Card Design
+  text-option pattern). It reads the stored value on build and re-reads it on
+  every `open()` / `refreshVerbosity()`, and persists each change through
+  `setVerbosity`.
+- **Opt-in (default `false`):** a game without narration has nothing for the
+  setting to affect, so the control is hidden unless the game asks for it.
+  `CardGameScene.initSettingsPanel` forwards `hasVerbosity` as its last
+  parameter.
 
 **Depth conventions:** Same as HelpPanel (blocker 900, background 901, etc.). Settings button at depth 1102.
 
@@ -5312,6 +5425,266 @@ Tests advance a fake clock (unit) or the real Phaser clock via `scene.time.preUp
   `clampTooltipToBounds(x, y, tooltipWidth, tooltipHeight, boundsWidth, boundsHeight, margin = 4)` is opt-in and never repositions a caller-managed container on its own, so a callback that already clamps is unaffected. Lost Cities, Sushi Go and the Gym tooltip demo all use it; `computeViewportTooltipPosition(...)` exposes the DOM flip+clamp maths for unit tests.
 
 **Guards.** In non-DOM environments (`document`/`window` undefined) the manager stays inert; when the canvas bounding rect cannot be read it hides, and when viewport dimensions are unavailable it falls back to the legacy unclamped placement. `pointer-events: none`, the maximum `z-index` and reduced-motion behaviour are preserved. A tooltip larger than the viewport or canvas cannot fit — it is pinned to the margin and partial visibility is accepted.
+
+> For a right-click menu that shares the tooltip's placement maths and visual language (and dismisses the tooltip when it opens), see [Context Menu](#context-menu).
+
+### Context Menu
+
+The shared right-click context menu (`src/ui/ContextMenu.ts`) paints a themed DOM overlay at the pointer holding **detail lines and an ordered action list as plain data**, and hands the chosen action back through a callback. It is the secondary-button sibling of the [Tooltip Manager](#tooltip-manager): it reuses the tooltip's flip-and-clamp placement maths together with its visual language, supersedes the hover tooltip when it opens, and closes on every path a transient overlay must close on.
+
+**The engine owns the painting, placement/focus, dismissal and teardown; the game owns what the menu says and what its entries do.** This "content and verbs stay in the game" split is the module's whole boundary:
+
+| The component owns | Stays in the game (host) |
+|---|---|
+| Painting the detail lines and actions it is handed, in order, with no filtering or reordering | Which actions exist for the pressed target (and the ordered list) |
+| Placing the menu **at the pointer**, flipped and clamped into the viewport (the tooltip's position maths, zero offset — the menu opens at the cursor, unlike a hover tooltip's 10 px gap) | What an action does when chosen — the engine never resolves or executes an action |
+| Focus, keyboard and dismissal: focus moves into the menu on open; Arrow/Home/End/type-ahead navigate; Escape (consumed, so a global Escape toggle cannot fire on top), an outside left/right click, window blur, a hidden document, and an explicit `dismiss()`; focus returns to the invoker on every close | Detail-line composition — what the lines say about the target |
+| Native `contextmenu` suppression: **scoped to the canvas element only** (`suppressCanvasContextMenu`), plus the overlay's own root listener so a native right-click hitting the open menu cancels the browser menu (the browser fires `contextmenu` after `pointerdown`, hit-testing the freshly painted overlay) | Target resolution — the host's identity for what was pressed (a card, a slot), carried on the request |
+| Native-menu and callout suppression for a **touch/pen long-press**: while a press is armed, `createLongPressGesture` installs a scoped `contextmenu` cancellation on the gesture target and applies the callout styles (`touch-action: none`, `-webkit-touch-callout: none`) when that target exposes an inline `style` — restoring every captured value verbatim on cancel, on open and on teardown | Which target a held touch means — the engine reports the press point, `resolveRequest` decides (see [Touch long-press](#touch-long-press)) |
+| Retaining the event-time request so a chosen action targets the pressed entity, and dropping it on every close | Dispatch data — recovered by keying off the `id` the host supplied (its own subtype may carry richer fields) |
+| Teardown on scene shutdown (`destroy()` leaves no node, listener or retained request behind) | |
+
+**Wiring.** Construct the controller once for the scene's lifetime (the controller owns the view, the canvas suppression and the request bookkeeping); on a secondary-button press build the content and `show()` it; call `dismiss()` from the repaint path; call `destroy()` in scene shutdown:
+
+```typescript
+import {
+  ContextMenuSceneController,
+  suppressCanvasContextMenu,
+  type ContextMenuAction,
+  type ContextMenuRequest,
+  type ContextMenuViewContent,
+} from '@ui';
+
+// One controller per scene, created alongside the tooltip.
+this.contextMenu = new ContextMenuSceneController({
+  dismissTooltip: () => this.cardTooltip?.dismiss(),  // opening supersedes the hover overlay
+  onAction: (action) => this.handleMenuAction(action), // host dispatch, keyed off action.id
+});
+this.contextMenu.attach(this.game.canvas);             // native menu off on the canvas (the open menu suppresses it on its own root too)
+
+// Secondary-button press (canvas `pointerdown` with button 2 / `contextmenu`):
+const content: ContextMenuViewContent = {
+  detailLines: [`${card.name} — ${card.cost}g`],      // the host composes the detail
+  actions: [
+    { id: 'inspect', label: 'Inspect' },
+    { id: 'compare', label: 'Compare…', enabled: false, reason: 'No second card' },
+  ],
+};
+this.contextMenu.show({ content, screenX: pointer.x, screenY: pointer.y, target: card });
+
+// Repaint path (e.g. from refreshAll): a board repaint always closes an open menu.
+this.contextMenu.dismiss();
+
+// Scene shutdown: no DOM node, listener or retained request survives.
+this.contextMenu.destroy();
+```
+
+The controller performs no rule evaluation — `onAction` receives the full action descriptor and the host routes by the `id` it supplied; an action that can never apply is simply absent from the list (or carried with `enabled: false` and a `reason` shown beside it).
+
+**Dismissal paths.** The menu closes on an explicit `dismiss()` (repaint, stale target), an outside left/right `pointerdown`, `Escape` (consumed: propagation is stopped so the engine's window-level Settings toggle cannot also fire), the window losing focus (`blur`), a hidden document, and after an action is chosen. Every dismissal — controller or view — drops the retained request (a stale action can never dispatch after the menu is gone) and re-invokes `dismissTooltip`, so no pending hover dwell survives. `destroy()` is scene teardown, **not** a dismissal: the tooltip hook is not invoked.
+
+**Keyboard model and ARIA.** The overlay is a WAI-ARIA `menu` (`role="menu"` with a host-supplied `aria-label`, default `Actions`) whose entries are `role="menuitem"` buttons. It is operable without a pointer:
+
+| Behaviour | Contract |
+|---|---|
+| Roving tabindex | Exactly one **enabled** entry carries `tabindex="0"`; every other entry (enabled or disabled) carries `tabindex="-1"`. The roving index follows focus. |
+| Disabled entries | Native `disabled` **and** `aria-disabled="true"`, so assistive technology announces "unavailable" and activation stays inert. They are skipped by the roving tabindex and by every keyboard move below. |
+| Description | The menu root carries `aria-describedby` pointing at the detail block, so the pressed target's detail is announced when focus enters the menu (the attribute is removed when no detail lines are painted). |
+| Optional trigger | A host may pass `anchor` (view and controller option). It is marked `aria-haspopup="menu"` with `aria-expanded` toggled `false`→`true` on open and back on close, and becomes the focus-restoration target. With no anchor (canvas-opened menus) neither attribute is emitted. |
+| Open focus | On open, focus moves to the first enabled entry (or to the menu root itself when every entry is disabled). Moving focus into `role="menu"` is the open announcement — there is no separate live region. |
+| `ArrowDown` / `ArrowUp` | Move to the next / previous enabled entry, wrapping at both ends. |
+| `Home` / `End` | Jump to the first / last enabled entry. |
+| Type-ahead | A printable letter (or digit) moves to the next enabled label with that prefix. The prefix accumulates across consecutive keys; when it matches nothing it restarts from the newly typed key, so pressing the same letter twice cycles to the next label starting with it and `d`, `i` reaches "Discard". There is deliberately **no timer**, so the behaviour is deterministic and clock-free in unit specs. |
+| `Enter` / `Space` | Activate the focused entry (as before). |
+| `Tab` | Leaves the menu for the next document tab stop — there is **no focus trap**, because a context menu is not a modal dialog. |
+| Close focus | **Every** dismissal path restores focus to the invoking element (the supplied `anchor`, else `document.activeElement` captured at open). A detached/inert invoker is skipped rather than throwing. `destroy()` restores nothing (teardown is not a close). |
+
+**Recorded WAI-ARIA divergences.** Two deliberate departures from the APG menu pattern are documented rather than hidden:
+
+1. **Disabled entries are skipped, not focusable.** The APG recommends keeping a disabled menu item focusable so AT users can discover it. This component skips disabled entries by roving tabindex and every keyboard move (they remain announced through `aria-disabled` when reached by other means), because a keyboard user should not have to arrow through actions they cannot take.
+2. **The detail block is not valid `role="menu"` content.** A menu may contain only menuitems, groups and separators, but the detail lines are a plain `div` inside the menu root. `aria-describedby` is the minimal association that keeps the visual structure; AT support for it varies, and moving the detail block outside the menu root (or wrapping the actions in an inner `role="menu"`) is a possible follow-up rather than part of this contract.
+
+**Theming.** The view merges a partial `theme` over `DEFAULT_CONTEXT_MENU_THEME`, plus `className`/`classNames` CSS hooks. The defaults deliberately mirror the DOM tooltip's visual language — the same `rgba(0,0,0,0.88)` background family, `#ffffff` text, `6px 8px` padding, `6px` radius, `FONT_FAMILY`, `12px` type, `320px` cap and maximum z-index — plus entry styling from the reference implementation, so a menu and a tooltip read as one surface. Theming lives on `ContextMenuView` construction, so a themed menu is built directly (the controller is the default-theme convenience seam that wires suppression, dismissal and request bookkeeping for you):
+
+```typescript
+import { ContextMenuView, suppressCanvasContextMenu } from '@ui';
+
+const menu = new ContextMenuView({
+  onAction: (id, action) => this.handleMenuAction(action),
+  className: 'card-menu',                     // CSS hook on the root node
+  theme: { background: '#1e1e1e', maxWidth: '360px' },  // partial override
+});
+const release = suppressCanvasContextMenu(this.game.canvas);
+```
+
+**Headless testability.** The whole lifecycle is unit-testable in a plain Node environment — no Phaser scene required. The view and controller accept injected `document`/`window` (defaulting to `globalThis`) and degrade to a total no-op when no document exists, exactly like the `TooltipManager` spec. Because the module's graph reaches `./Tooltip`'s Phaser value import, Node specs import the deep path `src/ui/ContextMenu` (the `@ui` barrel itself is Phaser-bearing) — the same precedent `tests/ui/TooltipManager.test.ts` sets for `src/ui/Tooltip`. That same Phaser-bearing edge is why `src/ui/ContextMenu` is deliberately **not** listed in the node-safe manifest (`src/ui/node-safe-modules.ts`): the `check:ui-node-surface` prebuild gate follows the graph and would prove it Phaser-bearing, so the manifest stays unchanged and `npm run build` stays green. The gesture module never imports `./ContextMenu` (its `contextmenu` suppression is implemented locally), which is what lets `LongPressGesture` sit **on** the node-safe surface while the menu cannot. See `tests/ui/ContextMenu.test.ts` and the Gym's `GymContextMenuScene` (with its browser spec `tests/gym/GymContextMenu.browser.test.ts`) for complete examples of the boundary in use. The Gym demo exercises **both** input routes to the same menu: the secondary-button press and the opt-in touch/pen long-press (`attachLongPress` + a scene hit test that maps the press point back to the fort), including a hold on empty board that resolves to `null` and opens nothing.
+
+#### Touch long-press
+
+`createLongPressGesture` (`src/ui/LongPressGesture.ts`, exported from the `@ui` barrel) is the engine's touch/pen long-press recogniser: it observes pointer events on an injected `target` (the game canvas in production), reports a primary touch/pen press held still as **exactly one** `onLongPress({ screenX, screenY, pointerType, originalEvent })` at the press point, and holds a **suppression window** open for the armed period. A mouse pointer never arms. The module owns recognition, its own native-menu/callout suppression and its teardown; it never opens a menu or interprets the gesture — the `ContextMenuSceneController` opt-in hands it a resolver (see [Controller opt-in](#controller-opt-in-attachlongpress) below). It never calls `preventDefault` on `pointerdown`, so a host's own press/drag handling is untouched.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `target`, `onLongPress` | required | The observed `EventTarget` and the single-fire callback |
+| `holdMs` | `DEFAULT_LONG_PRESS_HOLD_MS` = **500 ms** | Hold duration before the gesture opens |
+| `slopPx` | `DEFAULT_LONG_PRESS_SLOP_PX` = **10 px** | Movement tolerance that keeps an open press alive |
+| `document` / `window` | `globalThis` | Scroll, blur and hidden-document cancellation sources; `null` skips them |
+| `setTimeout` / `clearTimeout` | `globalThis` | Timer seam so fake timers drive a plain Node spec |
+
+`holdMs`/`slopPx` are normalised (a non-finite or non-positive value falls back to the documented default). The handle offers `isArmed()`, `cancel()` and an idempotent `destroy()` that cancels the pending open, restores the suppression state and removes every listener.
+
+**Cancellation list.** A pending open is cancelled — no callback, no suppression window — by **every** one of:
+
+| Cancellation | Source |
+|---|---|
+| Movement beyond `slopPx` from the press point | `pointermove` on the target |
+| Release before the threshold | `pointerup` on the target |
+| The browser taking the pointer away | `pointercancel` / `pointerleave` on the target |
+| Any document or window scroll (capture, so element scrolls are seen) | `scroll` |
+| The window losing focus | `blur` |
+| The document becoming hidden | `visibilitychange` where `visibilityState === 'hidden'` — becoming visible again never fires the press |
+| An explicit `cancel()` (and `destroy()`) | API |
+| A **second contact** (multi-touch) | Ignored, not a cancellation: a further primary touch/pen `pointerdown` while a press is in progress neither re-arms nor re-points the pending open; the same contact stays consumed until it is released. After the release, the gesture is cleanly re-armable. |
+
+**Suppression and restoration contract.** On arm the gesture adds a `contextmenu` listener to `target` (cancelling the native browser menu, locally implemented so the module never imports `./ContextMenu`) and, when `target.style` exposes `getPropertyValue`/`setProperty`, sets `touch-action: none` and `-webkit-touch-callout: none` (exported as `LONG_PRESS_SUPPRESSION_STYLES`). Nothing is suppressed **before** arming. Each previous style value is captured first and restored verbatim — a property that was unset is removed again — on **cancel, open and `destroy()`**, and the `contextmenu` listener is removed on the same paths, so a `contextmenu` dispatched after any of them reaches the browser untouched. A target with no inline `style`, or with a `style` that lacks those methods, is skipped without throwing. All listeners and style mutations are owned by one teardown path, so `destroy()` is idempotent and leaves no timer, listener or style change behind.
+
+The module imports nothing — no Phaser and no `./ContextMenu`/`./Tooltip` — and is listed in `src/ui/node-safe-modules.ts`. Headless coverage of this contract lives in `tests/ui/LongPressGesture.test.ts`.
+
+##### Controller opt-in (`attachLongPress`)
+
+The long-press path is **opt-in and off by default**. One call on the scene's controller hands the engine the press point and the host a resolver:
+
+```typescript
+this.contextMenu.attachLongPress(
+  this.game.canvas,
+  (screenX, screenY) => {
+    const card = this.cardAt(screenX, screenY);   // host target resolution
+    if (!card) return null;                       // that press point means nothing
+    return {
+      content: { detailLines: [card.name], actions: this.buildCardActions(card) },
+      screenX,
+      screenY,
+      target: card.id,
+    };
+  },
+);
+```
+
+**Resolver contract.** `resolveRequest(screenX, screenY)` receives the press point in screen (viewport) coordinates — the same coordinates the host passes to `show()` for a right-click — and returns a `ContextMenuRequest<TTarget>` or `null`. A non-null result is passed **verbatim** to the existing `show()`, so the tooltip-dismissal-first ordering, the retained event-time request and the `onAction` routing are reused with no second code path. `null` means "that press point means nothing": no menu opens, `dismissTooltip` is **not** called and no request is retained.
+
+**Defaults and overrides.** The third argument is optional: `holdMs` defaults to **500 ms** (`DEFAULT_LONG_PRESS_HOLD_MS`) and `slopPx` to **10 px** (`DEFAULT_LONG_PRESS_SLOP_PX`); both go through the gesture's normalisation, so passing `0`, a negative or a non-finite value keeps the default.
+
+**Ownership.** The host still owns target resolution and menu content. The engine owns the gesture's timing, cancellation (movement beyond `slopPx`, release, `pointercancel`/`pointerleave`, scroll, blur, hidden document), native-menu suppression and placement, and teardown. At most **one menu opens per contact**: the gesture fires once and the controller keeps cancelling the platform's `contextmenu` for the rest of that contact, so a platform that also fires a synthetic `contextmenu` during or after the hold cannot paint a second, native menu over the engine's. The host's existing right-click/pen opening keeps its own pointer path — this opt-in adds a second input route to the same `show()`, not a second menu.
+
+**Lifecycle.** Re-attaching releases the previous gesture first, so a repeated call never stacks listeners. A host that never calls `attachLongPress` sees **no additional listeners** — `attach(canvas)` is unchanged. `destroy()` tears the gesture down (pending timer, listeners and its suppression window) before the view, and a headless host without a canvas target is a no-op. Headless coverage of this path lives in `tests/ui/ContextMenu.test.ts` (`ContextMenuSceneController long-press opt-in`).
+
+### Resource HUD (`ResourceHud`)
+
+`ResourceHud` (`src/ui/ResourceHud.ts`, exported from the `@ui` barrel) renders a
+**game-declared resource set** as one labelled item per declared key, in
+declaration order. It is the shared presenter for a resource bag such as the
+story-line economy: the caller supplies the keys, labels, bounds and the
+loss-bearing subset, and the component owns label casing, ordering, bound
+display and the printed markers. No resource key, label, order or value is
+hard-coded in the component, and it is a **read-only view** — it never mutates a
+resource and never spends one.
+
+#### Plain-data contract
+
+`src/ui` must not import `@story-line` (the same rule as `TokenPileView` and
+`HintBar`), so every declaration arrives as plain data:
+
+| Option | Required | Meaning |
+|---|---|---|
+| `x`, `y` | yes | The SLL-resolved anchor point (`anchorPoint()`), never a literal coordinate |
+| `declaredKeys` | yes | The resource keys, in the order they must render (trimmed, blank/duplicate keys dropped) |
+| `resources` | yes | The current resource bag (`projection.getResources(state)` or any `Record<string, number>`); an absent or non-finite value reads as `0` |
+| `align` | no | `'left'` (default), `'centre'` or `'right'` — which edge of the block sits on the anchor point |
+| `bounds` | no | Inclusive per-key `{ min, max }` (for example the manifest's `readManifestBounds` output). A bounded key prints `value / max` |
+| `irreversible` | no | The declared never-restored / loss-bearing keys (for example the projection's `irreversible` subset) |
+| `labels` | no | Display-label overrides. A key with no override prints as authored, capitalised at most (`hull` → `Hull`) |
+| `reducedMotion` | no | The caller-resolved `getEffectiveReducedMotion()` flag |
+| `soundManager` | no | Optional audio sink (structural: anything with `play(key)`); a missing manager is a silent no-op |
+| `sfx` | no | The `COMMON_SFX_KEYS` key played at most once per animated update |
+| `onChange` | no | Called once with the new declared-key snapshot after a real value change |
+| `style` | no | Font size, font family, base/state/irreversible colours and `itemGap` overrides |
+
+#### Rendering and printed markers
+
+Each item prints `Label value` — or `Label value / max` when the key is
+bounded — followed by its printed state markers. The printed word is the
+**primary** channel and every marker also carries a secondary colour cue, so no
+state is signalled by colour alone (GDD §3.4.3):
+
+| Condition | Printed marker | Secondary cue |
+|---|---|---|
+| Value at or beyond the declared maximum | `full` | `style.fullColor` (green) |
+| Value at or below the declared minimum | `empty` | `style.emptyColor` (amber) |
+| Key in the `irreversible` subset | `irreversible` | `style.irreversibleColor` (red; wins over an edge-state cue) |
+
+The marker words live in `RESOURCE_HUD_MARKERS` (`full`, `empty`,
+`irreversible`) so the component, its callers and its tests name the same text.
+A key with no usable bounds entry (or a non-finite `max`) is treated as
+unbounded: the HUD never invents a range, and it prints a supplied value exactly
+as given — including a value that a projection already spilled or clamped.
+
+`align` positions the block around the SLL anchor: `left` grows right from it,
+`centre` centres on it, and `right` ends at it (the Gym's `statusBar.resources`
+anchor is right-aligned). Alignment uses the items' measured rendered width, so
+it follows the real text bounds rather than a per-character estimate.
+
+#### Updating values
+
+`setResources(bag)` is the only way values change. It rewrites the text of the
+items that actually changed and leaves positions alone, so the row never
+re-flows:
+
+- **Animated path (default):** the changed texts pop once (scale `1.15` → `1`,
+  240 ms) and **at most one** SFX plays for the whole update, however many keys
+  moved. A previous in-flight pop is stopped first, and an update that changes
+  nothing is a no-op (no tween, no SFX, no `onChange`).
+- **Reduced motion:** the new values snap with no tween and **no** SFX; the
+  printed channel is always kept. `setReducedMotion(boolean)` follows the
+  settings toggle at runtime and stops any in-flight pop.
+- **No `soundManager` or no `sfx`:** silently no audio.
+- **After `destroy()`:** a safe no-op (idempotent teardown of every item, the
+  container and tracked tweens).
+
+#### Usage
+
+```typescript
+import { ResourceHud, getEffectiveReducedMotion } from '@ui';
+
+const anchor = anchorPoint(layout, 'statusBar', 'resources');
+const hud = new ResourceHud(this, {
+  x: anchor.x,
+  y: anchor.y,
+  align: 'right',
+  declaredKeys: projection.resources,
+  resources: projection.getResources(state),
+  labels: { hull: 'Hull', morale: 'Morale' },
+  bounds: readManifestBounds(manifest),
+  irreversible: projection.irreversible,
+  reducedMotion: getEffectiveReducedMotion(),
+  // soundManager + sfx are optional; omitting them keeps the update silent.
+});
+
+// After a choice that changes the economy:
+hud.setResources(projection.getResources(state));
+```
+
+`getItems()`, `getResources()` and `gameObject` expose the rendered items, the
+current declared-key snapshot and the Phaser container for tests and layout.
+The module also exports the pure helpers it builds on — `formatResourceLabel`,
+`readResourceValue`, `readResourceBounds`, `formatResourceAmount` and
+`resolveResourceState` — so a caller can render the same strings elsewhere
+(for example a closing-screen summary) without duplicating the rules.
+
+`ResourceHud` is Phaser-bearing and is **not** part of the node-safe `@ui`
+manifest (`src/ui/node-safe-modules.ts`); the `check:ui-node-surface` prebuild
+gate must stay green. The Gym's `GymLongErasureScene` is the reference adoption:
+it reads every declaration from the committed episode manifest and pushes the
+live run's values through `setResources` on each render.
 
 ### UI Component Base Class (`UIComponentBase`)
 

@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "gym-context-menu-layout",
+  "baseViewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "requiredZones": [
+    "header",
+    "prompt",
+    "target",
+    "status",
+    "log"
+  ],
+  "zones": {
+    "header": {
+      "rect": {
+        "x": 0.5,
+        "y": 0.08333
+      },
+      "anchors": {
+        "center": { "x": 0.5, "y": 0.08333 }
+      }
+    },
+    "prompt": {
+      "rect": {
+        "x": 0.5,
+        "y": 0.15278
+      },
+      "anchors": {
+        "center": { "x": 0.5, "y": 0.15278 }
+      }
+    },
+    "target": {
+      "rect": {
+        "x": 0.5,
+        "y": 0.43056
+      },
+      "anchors": {
+        "center": { "x": 0.5, "y": 0.43056 }
+      }
+    },
+    "status": {
+      "rect": {
+        "x": 0.5,
+        "y": 0.625
+      },
+      "anchors": {
+        "center": { "x": 0.5, "y": 0.625 }
+      }
+    },
+    "log": {
+      "rect": {
+        "x": 0.5,
+        "y": 0.73611
+      },
+      "anchors": {
+        "center": { "x": 0.5, "y": 0.73611 }
+      }
+    }
+  }
+}

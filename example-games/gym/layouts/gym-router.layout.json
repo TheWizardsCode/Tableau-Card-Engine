@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "id": "gym-router-layout",
+  "baseViewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "requiredZones": [
+    "menuButton",
+    "title",
+    "subtitle",
+    "transitionsToggle",
+    "scrollArea"
+  ],
+  "zones": {
+    "menuButton": {
+      "rect": {
+        "x": 0.011,
+        "y": 0.0194
+      },
+      "anchors": {
+        "origin": { "x": 0.011, "y": 0.0194 }
+      }
+    },
+    "title": {
+      "rect": {
+        "x": 0.5,
+        "y": 0.0333
+      },
+      "anchors": {
+        "center": { "x": 0.5, "y": 0.0333 }
+      }
+    },
+    "subtitle": {
+      "rect": {
+        "x": 0.5,
+        "y": 0.0722
+      },
+      "anchors": {
+        "center": { "x": 0.5, "y": 0.0722 }
+      }
+    },
+    "transitionsToggle": {
+      "rect": {
+        "x": 0.984,
+        "y": 0.0194
+      },
+      "anchors": {
+        "right": { "x": 0.984, "y": 0.0194 }
+      }
+    },
+    "scrollArea": {
+      "rect": {
+        "x": 0.04,
+        "y": 0.12,
+        "w": 0.92,
+        "h": 0.85
+      },
+      "anchors": {
+        "top": { "x": 0.04, "y": 0.12 }
+      }
+    }
+  }
+}

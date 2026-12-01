@@ -663,6 +663,7 @@ const GYM_SCENE_NAMES = [
   'GymDlcUnlockScene',
   'GymStorylineScene',
   'GymLongErasureScene',
+  'GymContextMenuScene',
 ] as const;
 
 // ── The plugin ────────────────────────────────────────────────────────────

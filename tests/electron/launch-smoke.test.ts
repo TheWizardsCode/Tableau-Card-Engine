@@ -28,6 +28,7 @@ import { fileURLToPath } from 'url';
 
 import { expectedSelectorCatalogueSize } from '../../scripts/vite-game-discovery-plugin';
 import { classifySmokeErrors } from './smoke-error-classifier';
+import { shouldSkipElectronSmoke } from './launch-smoke-display';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const packagedBinary = process.env.TCE_SMOKE_BINARY ?? null;
@@ -63,7 +64,18 @@ const sessionErrors: string[] = [];
  */
 const failedRequests: string[] = [];
 
-describe('Electron launcher smoke test', () => {
+/**
+ * Headless-bypass gate, mirroring `scripts/run-electron-smoke.sh`.
+ *
+ * The implementation finish gate runs this file raw via the changed-scope
+ * selection (no display-aware wrapper); on a headless Linux host with no
+ * `DISPLAY` and no `xvfb-run` the launcher cannot boot, so the suite skips
+ * exactly where the project's own runner prints its SKIP notice
+ * (CG-0MX29K0YP0034QP6). A packaged binary needs no display.
+ */
+describe.skipIf(
+  shouldSkipElectronSmoke(process.platform, process.env.DISPLAY, Boolean(packagedBinary)),
+)('Electron launcher smoke test', () => {
   beforeAll(async () => {
     if (packagedBinary) {
       // Packaged-binary mode: the artifact is prebuilt by the caller.

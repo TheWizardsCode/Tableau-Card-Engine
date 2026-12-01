@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.3.0 (2026-12-01)
+> **Release focus:** This release focuses on making context menus consistent and accessible across mouse, keyboard, screen reader, and touch input, while also improving story reliability and clarity through build-time episode checks, visible pricing for unaffordable choices, and clearer scene endings. It also refines the resource HUD, the Gym demo menu, and keyboard-only story navigation, with reading preferences now saved across sessions.
+### Features
+- Right-click menus now work consistently across games, opening at your cursor and staying on screen. (CG-0MX231BJF00501F6)
+- Context menus are now fully usable with a keyboard and screen reader. (CG-0MX3TELSY0074SKV)
+- Touch players can now open context menus by pressing and holding. (CG-0MX3TFCUA003TPAA)
+- Story episodes are now checked at build time so no run can end wrongly or get stuck. (CG-0MWR0BG9H007AFNU)
+- Unaffordable story choices now show with their price instead of disappearing. (CG-0MWR0BI3S008K9Y6)
+- Resource HUD now shows every key's value, cap, and loss-only status in one clear row. (CG-0MWR0BIPV0074WLM)
+- Scene endings now show act, outcome and what's next, so each transition feels earned. (CG-0MWR0BJBU005TDTT)
+- The Gym demo menu is now a scrollable, grouped list with icons and fully readable descriptions. (CG-0MX2EEOPJ007F91A)
+- Act and pacing data now live in one place, so story beats can't drift out of sync. (CG-0MWR0BJXI007UINE)
+- Play the whole story with just a keyboard: pick choices, navigate overlays, and close only the top one. (CG-0MWR0BKIT0084ZID)
+- Your Full/Concise reading preference now saves across sessions and games. (CG-0MWR0BL4Q000OYG6)
+### Bug Fixes
+- Fixed a test that could fail under heavy load, keeping gym button visibility checks reliable. (CG-0MWZFKJ6Y00204EK)
+- Right-clicking in the Gym now shows only the game menu, with no browser menu popping up on top. (CG-0MX2ELM1O0084CHG)
+> [Play the alpha release](https://thewizardscode.github.io/Tableau-Card-Engine/). Provide feedback in [Discord](https://discord.gg/gUKQTFkzQ4)
+
 ## v0.2.0 (2026-11-25)
 > **Release focus:** This release focuses on making the branching sci-fi story playable end to end, with story scenes now tracking objectives, budgets and outcomes automatically and writers able to add and edit branches in one step. It also tightens gameplay trade-offs through capped resources, unrefillable hull, and visible choice costs, while improving tooltip behaviour and stabilizing builds and tests.
 ### Features

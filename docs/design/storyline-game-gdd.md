@@ -362,11 +362,14 @@ beat-sheet data written in the wrong place, and v1 retires them:
 | `act` | act membership is dramaturgy, and a per-row label cannot be validated against a structure | `scene.id` under `act.scenes` |
 | `clockCost` | pacing belongs to the scene that owns the budget; the spike's value is a per-card override with no scene to spend against | `beat.clockCost` |
 
-Until the beat-sheet layer lands, the spike keeps those columns and they are the
-`GymLongErasureGame` rule implementation's input. The manifest validator must
-reject a manifest whose beat clock cost disagrees with the legacy column while
-both exist (`clock-cost-mismatch`); the build epic removes the column once the
-beat sheet is the only reader.
+Those two columns **have now retired** (G10, `CG-0MWR0BJXI007UINE`): the
+spike content file no longer carries `act` or `clockCost`, and
+`GymLongErasureGame` resolves both from the episode manifest's
+`acts[].scenes[].beats[]` and `beat.clockCost`. The migration check
+(`clock-cost-mismatch`) is retained as a documented, permanently-green no-op:
+its code stays in the §2.4 union, but no adapter declares the legacy column, so
+it never runs. The build epic removed the column once the beat sheet became the
+only reader.
 
 **Three deliberate non-duplications.** The beat sheet must never grow: (a) a
 second condition language — it reuses `@story-line`'s `Condition` shape
@@ -783,7 +786,7 @@ list this document is written against:
 | `loss-not-irreversible` | every loss rule's `field` is in `resources.irreversible` |
 | `numeric-invalid` | `budget.clock ≥ 1`, `clockCost ≥ 0`, `amount ≥ 1` |
 | `resource-set-mismatch` | `resources.declared` equals the content file's declared set, and the block's `start` / `bounds` entries agree with `declared` (one finite start value per declared key, one well-ordered range per key, the start inside its own range) |
-| `clock-cost-mismatch` | *(migration only)* `beat.clockCost` agrees with the legacy CSV `clockCost` cell until the column is retired |
+| `clock-cost-mismatch` | *(migration only, retired by G10)* `beat.clockCost` was checked against the legacy CSV `clockCost` cell while both existed; with the column gone the rule is a documented, permanently-green no-op |
 | `ending-successor` | an ending card's successors, if any, resolve to assigned beats (the reset loop) or are absent |
 
 The beat sheet needs a **third** check the content guard cannot perform, because
@@ -1133,7 +1136,7 @@ and each one is a trade the objective fights. They validate through
 **Act I — stores against the record.**
 
 ```csv
-gxr-i-record,The Record or the Crew,The log spends a store; the crew costs nothing.,"Log the erasure|gxr-ii-locker#cost=stores:1#says=You write the volume down and spend a store of paper and power doing it. The record is exact and the hold is one lighter.;Rally the crew|gxr-ii-locker#extra=morale:1#says=You gather the crew on the observation deck instead. Nobody writes anything down, and the watch ends steadier.",gdd-resource-trades,The GDD Resource Trades,"hull,morale,stores,goodwill,charge",I,1,"Act I trade: the scene objective reads stores, and the story's record costs exactly that store. Keeping the objective and keeping the record are the same currency.",
+gxr-i-record,The Record or the Crew,The log spends a store; the crew costs nothing.,"Log the erasure|gxr-ii-locker#cost=stores:1#says=You write the volume down and spend a store of paper and power doing it. The record is exact and the hold is one lighter.;Rally the crew|gxr-ii-locker#extra=morale:1#says=You gather the crew on the observation deck instead. Nobody writes anything down, and the watch ends steadier.",gdd-resource-trades,The GDD Resource Trades,"hull,morale,stores,goodwill,charge","Act I trade: the scene objective reads stores, and the story's record costs exactly that store. Keeping the objective and keeping the record are the same currency.",
 ```
 
 Read it as arithmetic: the scene objective is `stores >= 3` and the starting hold
@@ -1145,7 +1148,7 @@ later". Neither option is a no-op, and neither is a clear win.
 **Act II — hull against stores.**
 
 ```csv
-gxr-ii-locker,The Locker,The locker is full and the hull is not.,"Strip the locker|gxr-iii-core#cost=hull:1#extra=stores:2#says=You cut the locker open and take the stores aboard, and the sound the hull makes doing it stays with the crew.;Leave it sealed|gxr-iii-core#says=You log the position and hold your course. The locker stays full behind you and the hull stays whole.",gdd-resource-trades,The GDD Resource Trades,"hull,morale,stores,goodwill,charge",II,2,"Act II trade: stores are bought with the one key the scene objective is measuring, and the objective reads hull.",
+gxr-ii-locker,The Locker,The locker is full and the hull is not.,"Strip the locker|gxr-iii-core#cost=hull:1#extra=stores:2#says=You cut the locker open and take the stores aboard, and the sound the hull makes doing it stays with the crew.;Leave it sealed|gxr-iii-core#says=You log the position and hold your course. The locker stays full behind you and the hull stays whole.",gdd-resource-trades,The GDD Resource Trades,"hull,morale,stores,goodwill,charge","Act II trade: stores are bought with the one key the scene objective is measuring, and the objective reads hull.",
 ```
 
 The scene objective is `hull >= 5`, and stripping the locker is the only way to
@@ -1157,7 +1160,7 @@ either door leaves the scene.
 **Act III — three currencies and one free door.**
 
 ```csv
-gxr-iii-core,The Core Door,Three doors and only some of them are affordable.,"Unwrite the Loom|gxr-end-quiet#cost=charge:2#says=You empty the core's charge into the Loom and the mechanism stops remembering.;Break for the core|gxr-end-quiet,gxr-end-ram#when=charge>=2>gxr-end-ram#says=You drive for the core while the tear is still open, and the hull pays for the approach.;Finish the weave|gxr-end-reset#says=You let the weave finish and the timeline closes over the room.",gdd-resource-trades,The GDD Resource Trades,"hull,morale,stores,goodwill,charge",III,3,"Act III trade: the quiet ending spends charge (recoverable), the ram spends hull (irreversible), and the reset spends nothing. The #when rule reads charge before the door is offered.",
+gxr-iii-core,The Core Door,Three doors and only some of them are affordable.,"Unwrite the Loom|gxr-end-quiet#cost=charge:2#says=You empty the core's charge into the Loom and the mechanism stops remembering.;Break for the core|gxr-end-quiet,gxr-end-ram#when=charge>=2>gxr-end-ram#says=You drive for the core while the tear is still open, and the hull pays for the approach.;Finish the weave|gxr-end-reset#says=You let the weave finish and the timeline closes over the room.",gdd-resource-trades,The GDD Resource Trades,"hull,morale,stores,goodwill,charge","Act III trade: the quiet ending spends charge (recoverable), the ram spends hull (irreversible), and the reset spends nothing. The #when rule reads charge before the door is offered.",
 ```
 
 Here the objective (`morale >= 4`) is read *before* the doors, so the player
@@ -1221,11 +1224,11 @@ the nearest precedent and the filed work item.
 |---|---|---|---|
 | 1 | **Bounds and clamping** — min/max per key, spill at maximum, clamped loss at minimum | **Delivered** — `createResourceProjection(fields, { bounds, onRemainder })` (`src/story-line/resources.ts`) clamps each bounded key's delta to `[min, max]`, applies nothing for a fully wasted delta, returns a per-key `applied` / `spilled` / `clamped` remainder in declaration order and fires `onRemainder` once per call when something spilled or clamped. A gain at the cap spills, a loss at the floor clamps, and neither is banked, transferred or applied below the floor. Bounds are the caller's data (the Long Erasure reads the manifest's `resources.bounds` through `readManifestBounds`); a projection built without bounds behaves exactly as before. | [G4](#g4) — **Delivered** by `CG-0MWR0BGVG004UE7X` |
 | 2 | **The start bag and bounds as manifest data** — `resources.start` / `resources.bounds`, so a validator can prove gate reachability from the start | **Delivered as data** — `resources.start` / `resources.bounds` are manifest fields (schema-required whenever the block is present), and the validator's `resource-set-mismatch` rule reads them through the default-free `readManifestStartBag` / `readManifestBounds` read-throughs, so the manifest validator no longer needs a game constant to see the start bag. What remains a gap is the *reachability proof* itself: gate reachability belongs to the scene-space guard ([G3](#g3)), while clamping to the bounds is now delivered by [G4](#g4). | [G2](#g2) — **Delivered** by `CG-0MWSJYLZ3005C2V1` (epic `CG-0MWR0BFMW003856N`) |
-| 3 | **Surfaced affordability** — present the option with its requirement ("2 charge needed") | `#cost` is a draw-time **omission** gate: `isOptionAffordable` returns a boolean (`src/story-line/compile.ts`), and the presenting layer deletes the option. There is no requirement object for a UI to render. Measured cost: 32 of 302 instances hidden, 107 of 197 dead turns gate-collapsed. | [G7](#g7) — filed (`CG-0MWR0BI3S008K9Y6`) |
+| 3 | **Surfaced affordability** — present the option with its requirement ("2 charge needed") | **Delivered** — `optionAffordability(option, resources, declared)` (`src/story-line/compile.ts`) returns `{ affordable: true }` or `{ affordable: false, shortfall: [{ key, required, available }] }` (every unmet key, in the option's declared cost order, `available` read through `readResource`), and `isOptionAffordable` is its boolean projection. The policy is opt-in: `createStorylineSystem({ affordabilityPolicy: 'surface' })` (or a per-call `{ affordabilityPolicy: 'surface' }`) keeps every condition-passing option with its computed `affordability` in both omission seams — the registry compile and the episode runner's beat-entry gate — while the default `'omit'` deletes it exactly as before. Resolution refuses an unaffordable surfaced option with a structured `{ reason: 'unaffordable', shortfall }` instead of driving a declared resource negative, and content-analysis guards keep omission semantics. | [G7](#g7) — **Delivered** by `CG-0MWR0BI3S008K9Y6` |
 | 4 | **Condition expressiveness** — conjunction ("hull ≥ 5 **and** stores ≥ 3"), "at maximum", or a range | `Condition` is a single `{field, op, value}` (`src/story-line/types.ts`); the beat sheet adds only `{budget: "exhausted"}`. Any compound objective must be authored as data the runner cannot evaluate, or as two scenes. | [G6](#g6) — deferred to the build epic |
 | 5 | **The scene clock inside the resource guard** — prove no scene exit strands the player | **Delivered** — `enumerateSceneSpace(manifest, cards, options)` (`src/story-line/content/scene-guard.ts`) walks the scene/beat/close/routing transitions the runner performs, delegates outcome and route precedence to the runtime's pure helpers, and asserts `no-success-on-exhausted-close` and `refusal-reaches-ending` under the route guard's `maxDepth` / `maxStates` bounds (fail-closed on truncation). The clock is still not a declared resource, which is why the check lives in the manifest-bound guard rather than in `src/story-line/content/guard.ts`. | [G3](#g3) — **Delivered** by `CG-0MWR0BG9H007AFNU` (`npm run storylines:guard -- --manifest <file>`; [reference](../core-engine/story-line.md#scene-space-guard)) |
 | 6 | **Irreversibility as an engine guarantee** — refuse any grant to an irreversible key | **Delivered** — the concept is threaded through `@story-line`: the resource projection carries an `irreversible` subset (derived from the manifest by `createEpisodeResourceProjection`), `validateStorylineOptions(…, { irreversible })` reports a positive `#extra` on one as `irreversible-grant`, and the resolution guard refuses the grant while a `#cost` on the key still pays. The manifest's `resources.irreversible` is authoritative; the adapter's `irreversibleResources` is audited for drift. | [G5](#g5) — **Delivered** by `CG-0MWR0BHH9002OQUZ` |
-| 7 | **The resource HUD and the act-boundary presentation** — where the trade is *seen* | No SLL zone or component renders the declared keys or marks the loss-bearing subset; the presentation contract is owned by `CG-0MWPY2CHF003AHE1` and the surface does not exist (`src/ui/screen-layout.ts`). | [G8](#g8) — filed (`CG-0MWR0BIPV0074WLM`); the act-boundary half is [G9](#g9) |
+| 7 | **The resource HUD and the act-boundary presentation** — where the trade is *seen* | **Resource HUD delivered** — `ResourceHud` (`src/ui/ResourceHud.ts`, exported from the `@ui` barrel) renders one labelled item per caller-declared key in declaration order, prints `value / max` for a bounded key, prints the edge markers `full` / `empty` and the word `irreversible` for the loss-bearing subset (each with a secondary colour cue, never colour alone), and updates through `setResources(bag)` with one pop tween and at most one SFX — instant and silent under reduced motion. The declaration is plain data (`declaredKeys`, `resources`, `bounds`, `irreversible`, `labels`), so `src/ui` still does not import `@story-line`. | [G8](#g8) — **Delivered** by `CG-0MWR0BIPV0074WLM` (`src/ui/ResourceHud.ts`; Gym adoption `CG-0MWZ9WDWS004NJ8Y`); the act-boundary half remains [G9](#g9) |
 
 #### 2.8.7 How the economy is verified
 
@@ -1317,12 +1320,15 @@ adapter names its own.
 | `trigger` | game column | What causes the beat in the game's own rules. | `Incident` |
 | `cost`, `coinDelta`, `reputationDelta` | game column | The spike/Gym adapter's legacy incident columns. A GDD-game adapter declares its own game columns; these are examples, not a requirement. | `0` |
 
-**The two retired columns.** `act` and `clockCost` are beat-sheet data written in
-the wrong place ([§2.1](#21-composition-contract-who-owns-what)): act membership
-is `scene.id` under `act.scenes`, and pacing is `beat.clockCost` in the manifest.
-They stay in the spike file only while the spike's own rule module reads them;
-a writer on the GDD game never authors either, and the manifest validator must
-reject a disagreeing pair while both exist (engine gap [G10](#g10)).
+**The two retired columns.** `act` and `clockCost` were beat-sheet data written
+in the wrong place ([§2.1](#21-composition-contract-who-owns-what)): act
+membership is `scene.id` under `act.scenes`, and pacing is `beat.clockCost` in
+the manifest. They **have retired** (both G10 and the build epic are delivered):
+the spike file no longer declares them, act/clock values resolve from the
+episode manifest, and the authoring path refuses a `--field act=…` /
+`--field clockCost=…` write as an `unknown content column`. A writer on the GDD
+game never authors either, and the manifest validator's migration check is now
+a documented no-op rather than a live agreement check.
 
 **"Enforced" means a hard error; "GDD rule" is a reviewer's check.** The
 validator refuses a row on the enforced cells and the option attributes; the
@@ -1364,12 +1370,18 @@ Rules a writer can be caught by, and cannot be caught by:
   `;` or `#` is `unescaped-says-delimiter`, and a decoded second segment is
   `says-segment-count`. Everywhere else a backslash is literal, so no existing
   cell changes meaning.
-- **An unaffordable option is not shown.** A cost the player cannot pay removes
-  the option at draw time; the presentation contract must say *why* rather than
-  let it vanish ([§2.8.6](#286-what-the-engine-cannot-express-at-this-commit-named-gaps),
+- **An unaffordable option is not shown by default.** A cost the player cannot
+  pay removes the option at draw time; the presentation contract must say *why*
+  rather than let it vanish
+  ([§2.8.6](#286-what-the-engine-cannot-express-at-this-commit-named-gaps),
   presentation `CG-0MWPY2CHF003AHE1`). A writer must therefore treat a gate as a
   statement about the *player's bag*, not as a conditional branch that will
-  always be reachable.
+  always be reachable. The engine can now **hand the requirement over** instead
+  ([G7](#g7), delivered): a presenting layer that opts into
+  `affordabilityPolicy: 'surface'` receives the option with its computed
+  `{ key, required, available }` shortfall and renders it disabled, while
+  resolution refuses it until the price is met. Omission remains the default, so
+  this rule still describes every caller that does not opt in.
 - **`#when` is checked against post-resolution resources**, which is why
   `#when=charge>=2>…` after a `#cost=charge:2` means "if you still have two after
   paying".
@@ -1567,7 +1579,7 @@ CLI — is closed by the same work item and listed after the table.
 | 2 | **`update-card` replaces the whole `options` cell**, so one new option means retyping the rest | **Resolved** — `add-option` appends one encoded entry to the existing cell and leaves every existing option byte-for-byte alone. `update-card --options` still replaces the cell, deliberately, for a wholesale rewrite. | add one branch: `npm run storylines:author -- add-option --id gx-reef --label "Run before the gale" --target gx-gale --attr cost=coins:1` | `CG-0MWQYDC7D003G4ON` (delivered) |
 | 3 | **Every row repeats the full declared resource set** in `resources` | **Resolved** — a leading `#resources: hull,morale,stores,goodwill,charge` line before the header declares the set once per file. A blank `resources` cell inherits it; a non-blank cell overrides it (mixed-resource files stay expressible). The declaration is validated per card exactly as before, so `unknown-resource-key` still fires. | declare the set once at the top of the file (`#resources: …`) and leave the column blank on every row | `CG-0MWQYDC7D003G4ON` (delivered) |
 | 4 | **No positional insert** — a new card is appended, so reading order drifts from narrative order | **Resolved** — `add-card --after <card-id>` inserts the new row directly after that card's row; omitting `--after` appends exactly as before. Neither form can silently re-point a story-line's entry card: an edit that would move it is refused, naming both the old and the would-be entry and pointing at `add-linked-card --link-from`. | insert where the beat belongs: `npm run storylines:author -- add-card --id le-ii-toll --name "The Toll House" --after le-i-ford` | `CG-0MWQYDC7D003G4ON` (delivered) |
-| 5 | **Act and clock are generic `--field` writes**, and a typo'd field name was a silent no-op | **Resolved** — an unknown column is a hard error naming the file's columns (`unknown content column "acts" (file columns: …)`); the legacy columns themselves retire into the manifest ([§2.1](#21-composition-contract-who-owns-what), engine gap [G10](#g10)) | nothing: authoring an `act`/`clockCost` column the adapter does not declare fails loudly | [G10](#g10) — filed (`CG-0MWR0BJXI007UINE`) |
+| 5 | **Act and clock are generic `--field` writes**, and a typo'd field name was a silent no-op | **Resolved** — an unknown column is a hard error naming the file's columns (`unknown content column "acts" (file columns: …)`), and the legacy columns themselves have retired into the manifest ([§2.1](#21-composition-contract-who-owns-what), [G10](#g10) delivered) | nothing: authoring an `act`/`clockCost` field now fails loudly because the adapter declares neither | [G10](#g10) — **Delivered** (`CG-0MWR0BJXI007UINE`) |
 
 **Prose (found while writing this section): resolved.** `storylines:author` now
 authors prose directly: `--context <text>` and `--epilogue <text>` on `add-card`
@@ -1888,7 +1900,7 @@ authoring the scene.
 |---|---|---|---|---|---|---|
 | **Scene failure (objective unmet)** | the scene closes with `{objective: "unmet"}` and a matching outcome rule | outcome `failure`; matching `losses` rules fire through the engine seam; the scene-exit banner names the objective, the ticks spent and the outcome word | every resource not spent, the journal, the loss ledger, and **act credit for every act in which a choice was made** | the success door (and whatever it carried); any authored loss rule (e.g. `hull-sacrificed`); the objective's benefit for the rest of the act | the `failure` route opens a recovery scene or an ending; the clock is fresh on entry (T4) | transcript `scene-exit`, journal, loss ledger |
 | **Budget exhaustion (a beat refused)** | a beat's `clockCost` exceeds `clock remaining` at entry | the beat is **not entered** and nothing is charged; the scene closes; `{budget: "exhausted"}` classifies it (`failure` by convention); the refused beat is journaled as unreached | everything earned before the refusal — resources, ledger lines, act credit, journal — **and an ending is still reachable** by the authored failure route | the ticks already spent, the beat that could not be played, and the loss rule attached to the refusal (e.g. −1 hull) | the failure route opens the act's recovery scene or ending (the worked example: `watch-spent` → `hull-sacrificed` → `quiet-core` → *A Quiet Chart*) | transcript refusal record, journal, loss ledger |
-| **Resource at zero (a gate closes)** | a `#when` or `#cost` requirement exceeds the remaining key | the option is **shown as unaffordable with its requirement**, not removed (T5); no state changes | every other key, the journal, the ledger, and the free doors — every scene's routes are total, so zero is never a dead end | the gated door and its outcome; no hull loss unless a rule says so | the player chooses among the affordable doors; each key's zero-state recovery is the *Recovery path* column of [§2.8.2](#282-per-key-contract) (e.g. hull zero has no refund; morale recovers from an authored Act I source) | the option list + the scene-exit record |
+| **Resource at zero (a gate closes)** | a `#when` or `#cost` requirement exceeds the remaining key | the option is **shown as unaffordable with its requirement**, not removed (T5; engine support delivered — [G7](#g7) `'surface'` policy, opt-in, default omission); no state changes | every other key, the journal, the ledger, and the free doors — every scene's routes are total, so zero is never a dead end | the gated door and its outcome; no hull loss unless a rule says so | the player chooses among the affordable doors; each key's zero-state recovery is the *Recovery path* column of [§2.8.2](#282-per-key-contract) (e.g. hull zero has no refund; morale recovers from an authored Act I source) | the option list + the scene-exit record |
 | **Not a failure: the run ending** | the run reaches an ending card (reset, quiet, ram, abandon) | the closing screen renders the ending prose, the score, the band and the surviving journal | everything: the record is the run's only permanent output ([§2.10.5](#2105-the-reset-ending-scoring-model)) | nothing — the ending is not scored as a punishment; the ending card's own act contributes 0 arc points | `[ Begin a new survey ]` restarts at `start` with the starting bag; the hull is not refunded | epilogue screen + transcript |
 
 **Rule for designers.** A failure route must satisfy the same test as a gated
@@ -2137,8 +2149,8 @@ A **zone** is a named normalised rectangle (a surface's reserved area); an
 
 | Surface | Zone | Anchors (`zone.anchor`) | Data rendered | Engine status | Gym reference |
 |---|---|---|---|---|---|
-| Resource HUD | `statusBar` | `statusBar.act`, `statusBar.clock`, `statusBar.nextBeatCost`, `statusBar.resources`, `statusBar.losses` | act title; `clockRemaining / budget.clock`; the next beat's cost; `storyline.engine.getResources` over the declared keys; the summed irreversible deltas | **Shipped** in the spike layout; `nextBeatCost` and `losses` are new anchors — layout data, no engine change | `GymLongErasureScene` |
-| Act/scene banner | `sceneBanner` | `sceneBanner.actTitle`, `sceneBanner.sceneTitle`, `sceneBanner.outcome`, `sceneBanner.route` | `act.title`, `scene.title`; at a scene close, the `scene-exit` record's outcome word and the opened door ([§2.3](#23-how-a-scene-outcome-selects-the-next-beat)) | **New game zone**; `screen-layout-schema.ts` accepts any zone name. The *data* needs the beat-sheet layer (gap B1); the *transition motion* needs gap B5 | `GymHudComponentsScene` (panel chrome) |
+| Resource HUD | `statusBar` | `statusBar.act`, `statusBar.clock`, `statusBar.nextBeatCost`, `statusBar.resources`, `statusBar.losses` | act title; `clockRemaining / budget.clock`; the next beat's cost; the declared keys through `ResourceHud` (`src/ui/ResourceHud.ts`) fed from `getResources` plus the manifest's `bounds` / `irreversible`; the summed irreversible deltas | **Delivered** — the resource row renders through `ResourceHud`; `nextBeatCost` and `losses` are anchors — layout data, no engine change | `GymLongErasureScene` |
+| Act/scene banner | `sceneBanner` | `sceneBanner.actTitle`, `sceneBanner.sceneTitle`, `sceneBanner.outcome`, `sceneBanner.route` | `act.title`, `scene.title`; at a scene close, the `scene-exit` record's outcome word and the opened door ([§2.3](#23-how-a-scene-outcome-selects-the-next-beat)) | **Delivered (engine)** — `presentSceneExit` (`src/ui/scene-exit-presentation.ts`, [UI animations](../ui-animations.md#presentsceneexit-actscene-exit-banner)) renders the four anchors from the layout's `sceneBanner` zone as a sequenced title → outcome → route banner with one shared `COMMON_SFX_KEYS` cue and an instant reduced-motion collapse; `runSceneTransition` keeps the camera motion. `screen-layout-schema.ts` already accepts any zone name. The *data* (the `scene-exit` record) remains the beat-sheet/game side | `GymLongErasureScene` (`sceneBanner` zone), `GymHudComponentsScene` (panel chrome) |
 | Objective panel | `objectivePanel` | `objectivePanel.statement`, `objectivePanel.status` | `objective.statement`; pending / met / unmet, evaluated once at scene close | **New game zone**; the data needs gap B1. Keep the statement within 90 characters ([§2.2.5](#225-objective)) | `GymHudComponentsScene` (panel chrome) |
 | Beat narrative | `narrative` | `narrative.beat`, `narrative.title`, `narrative.effect`, `narrative.context`, `narrative.contextMore` | the compiled card: id, title, effect line, authored `context`; prose longer than the panel budget is **paged** by `paginateProse()`, never clipped | **Shipped** in the spike layout | `GymLongErasureScene` |
 | Choice list | `options` | `options.option1` … `options.option6` | `@story-line` compiled options, gated by `isOptionAffordable`; an unaffordable option is **shown** with its shortfall, not removed ([§1.5](#15-approach-decision-a-vs-c)) | **Shipped** (`option1`–`option4`); v1 declares six anchors at a 0.062 vertical step, which is 44.6 design px at 720 | `GymSllScene` (composed anchors), `GymLongErasureScene` |
@@ -2243,8 +2255,8 @@ controls apply uniformly.
 | Beat entered | the clock is charged and the narrative swaps to the new card | `COMMON_SFX_KEYS.CARD_SWAP` | card/narrative swap | text swaps instantly; no tween |
 | Choice resolved | the option resolves and its authored outcome prose is revealed | `COMMON_SFX_KEYS.SCORE_REVEAL` (via `revealNarration`) | progressive narration reveal at 28 ms per character, clamped to 400–9000 ms | full prose applied synchronously by `revealNarration`; `onComplete` fires synchronously |
 | Loss recorded | a `losses` rule applies (or a chain cost removes an irreversible key) | `COMMON_SFX_KEYS.SCORE_REVEAL` | `popTextOrIcon` pop above `statusBar.losses` | the pop is an instant text change |
-| Scene closed | the `scene-exit` record is classified and the banner rewrites | `COMMON_SFX_KEYS.TURN_CHANGE` | banner rewrite + (gap B5) scene transition | banner text swaps instantly |
-| Act closed | the last scene of an act closes | `COMMON_SFX_KEYS.ROUND_END` | act transition presentation (gap B5) | instant; the banner still names the act |
+| Scene closed | the `scene-exit` record is classified and the banner rewrites | `COMMON_SFX_KEYS.TURN_CHANGE` | `presentSceneExit` sequenced banner (title → outcome → route) from the `sceneBanner` zone, then the camera transition | banner text swaps instantly; no banner timer |
+| Act closed | the last scene of an act closes | `COMMON_SFX_KEYS.ROUND_END` | `presentSceneExit` act banner, then an act transition | instant; the banner still names the act |
 | Ending reached | the ending card resolves and the epilogue opens | `COMMON_SFX_KEYS.ROUND_END` then `COMMON_SFX_KEYS.SCORE_REVEAL` | epilogue reveal, then the score pop | both texts are present instantly; no pop tween |
 | Refused beat | `clockCost > clockRemaining` at beat entry | `COMMON_SFX_KEYS.ILLEGAL_MOVE` (automatic) | `shakeIllegalMove` shake + reason toast | no shake; the reason toast still renders |
 | Refused option | an unaffordable or stale option is activated | `COMMON_SFX_KEYS.ILLEGAL_MOVE` (automatic) | `shakeIllegalMove` shake + reason toast naming the shortfall | no shake; the toast still renders |
@@ -2305,16 +2317,18 @@ settings toggle and the hover-intent delays).
 | Tooltips | on / off | on | `getTooltips()` / `setTooltips()` (`tce-show-tooltips`), rendered in `SettingsPanel` when `hasTooltips` | **Available** |
 | Reduced motion | on / off | system preference | `getReducedMotion()` / `setReducedMotion()` (`tce-ui-reduced-motion`) | **Available** |
 | Mute and volume | on/off, 0–1 | unmuted, engine default | `SoundManager` (`tce-sound-muted`, `tce-sound-volume`) | **Available** |
-| Verbosity | Full / Concise | Full | game-owned key via a SettingsPanel `extraToggles` entry | **Partly available** — the toggle seam exists; shared persistence is gap B8 |
+| Verbosity | Full / Concise | Full | `getVerbosity()` / `setVerbosity()` (`tce-verbosity`), rendered in `SettingsPanel` when `hasVerbosity` | **Available** |
 
 **Verbosity.** `Full` (default) shows the animated narration reveal, the
 one-line feedback after every choice, and one-line journal rows. `Concise` applies
 the outcome prose instantly and suppresses the *auxiliary* feedback line and the
 inline journal ticker (the journal overlay still holds every row). **Verbosity
 never hides authored prose** — context, outcome prose and the epilogue are shown
-at every level; it only controls the auxiliary chrome around them. The toggle is
-rendered through `SettingsPanel`'s `extraToggles`, so it sits with the engine's
-own toggles and needs no new panel code.
+at every level; it only controls the auxiliary chrome around them. The
+preference is shared engine state: `getVerbosity()` / `setVerbosity()` persist
+it under `tce-verbosity`, and `SettingsPanel` renders the Full/Concise selector
+when the game sets `hasVerbosity`, so it follows the player across games and
+sessions like tooltips and reduced motion.
 
 **Tooltips.** `TooltipManager` renders in DOM or Phaser mode; the game enables
 hover intent (`delayMs: 350`) and press-and-hold (`touchDelayMs: 600`), so a
@@ -2334,7 +2348,7 @@ nothing requires hover.
 | Resource affordability | dimmed/red | printed shortfall: `2 charge needed` |
 | Objective status | green / amber / red | word: `met` / `at risk` / `unmet` |
 | Scene outcome | green / amber / red | the outcome word: `success` / `partial` / `failure` on the banner |
-| Irreversible key | red marker | the word `irreversible` beside the key, and `losses only` in its tooltip |
+| Irreversible key | red marker | the word `irreversible` printed beside the key (`ResourceHud`), and `losses only` in its tooltip |
 | Loss ledger line | red | a signed line: `−1 hull — <statement>` |
 | Selected option | tint/lift | a `[ selected ]` prefix and the raised card position |
 | Act progress | colour band | `Act 1 of 3` in `statusBar.act` |
@@ -2355,10 +2369,10 @@ reviewed as art, not asserted by a unit test.
 | Open/close Help | `?` (engine default `toggleKey`) | tap the help button | **Available** (`HelpPanel`) |
 | Open/close Settings | Escape (engine default `toggleKey`) | tap the settings button | **Available** (`SettingsPanel`) |
 | Skip a narration reveal | any key | tap | **Available** (`revealNarration` `skipOnInput`, default on) |
-| Page the narrative or journal | Gap B7 (the page control is pointer-driven at this commit) | tap the page control | **Partly available** — `paginateProse()` is available; keyboard activation is B7 |
-| Select a choice | `1`–`6`, or arrows + Enter | tap the option row | **Gap B7** — no shared choice-navigation helper exists |
-| Traverse/activate overlay buttons | Tab / Enter / Space | tap | **Gap B7** — overlay focus order is not implemented |
-| Close a modal | Escape | close button | **Partly available** — the dialog exposes `close()`; the game binds Escape |
+| Page the narrative or journal | Tab to the page control, then Enter/Space | tap the page control | **Available** — `paginateProse()` + `attachOverlayFocus()` (page controls are focusable overlay items) |
+| Select a choice | `1`–`9`, or arrows + Enter/Space | tap the option row | **Available** — `attachChoiceNavigation()` (digits, arrow wrap, Enter/Space activation) |
+| Traverse/activate overlay buttons | Tab / Shift+Tab, then Enter/Space | tap | **Available** — `attachOverlayFocus()` (list-order traversal with wrap) |
+| Close a modal | Escape (topmost managed overlay only) | close button | **Available** — `attachOverlayFocus()` closes only the topmost managed overlay; `OverlayDialogHandle.close()` remains the close path |
 | End-turn shortcut | `getEndTurnKeybind()` | n/a | **Not applicable** — the loop has no end-turn action; choices advance the beat |
 
 **Touch rules.** Every interactive element is a Phaser `Text`/container with
@@ -2478,10 +2492,10 @@ No gap is described as though it already works.
 | Gap | What it unlocks here | Why the engine cannot do it at this commit | Provisional effort | Type | Backlog entry |
 |---|---|---|---|---|---|
 | B1 Beat-sheet / objective layer | the banner, objective, clock, ledger and restart data all read from it | no scene, objective or budget concept exists (`src/story-line/compile.ts`; the spike's act/clock live in `example-games/gym/GymLongErasureGame.ts`) | large (the build epic's core) | epic | [G1](#g1) — filed (`CG-0MWR0BAT30015DPQ`) |
-| B4 Affordability presentation | showing an unaffordable option with its shortfall instead of removing it | content gating omits options rather than explaining them (`src/story-line/compile.ts`; `isOptionAffordable` is a predicate, not a presenter) | small | task | [G7](#g7) — filed (`CG-0MWR0BI3S008K9Y6`) |
-| B5 Act/scene transition presentation | the `sceneBanner` and act transition motion | the camera transition ships (`runSceneTransition` in `src/ui/sceneTransition.ts`); no banner surface or outcome→route sequence exists, and the spike has no scene boundary (`example-games/gym/layouts/gym-long-erasure.layout.json`) | small–medium | feature | [G9](#g9) — filed (`CG-0MWR0BJBU005TDTT`) |
-| B7 Keyboard choice navigation and overlay focus | the keyboard path in [§3.4.4](#344-keyboard-and-touch-input-paths) | only the panels' own toggle keys are bound (`?` for Help, Escape for Settings — `src/ui/HelpPanel.ts`, `src/ui/SettingsPanel.ts`, `src/ui/SettingsStore.ts`); no choice-list or overlay-focus helper exists | small | task | [G11](#g11) — filed (`CG-0MWR0BKIT0084ZID`) |
-| B8 Shared verbosity preference | the Full/Concise toggle in [§3.4.2](#342-verbosity-and-tooltips) | `SettingsStore` has tooltips and reduced motion but no verbosity key; `SettingsPanel.extraToggles` gives a game-local toggle without shared persistence | extra-small | task | [G12](#g12) — filed (`CG-0MWR0BL4Q000OYG6`) |
+| B4 Affordability presentation | showing an unaffordable option with its shortfall instead of removing it | **engine half delivered** — the requirement object ships (`optionAffordability`, `OptionAffordability` on `StorylineOption.affordability`, opt-in `'surface'` policy) and resolution refuses it; the disabled-option visual and shortfall wording remain the presentation surface's work ([§3.6](#36-named-presentation-gaps)) | small | task | [G7](#g7) — **engine delivered** by `CG-0MWR0BI3S008K9Y6`; presentation remains |
+| B5 Act/scene transition presentation | the `sceneBanner` and act transition motion | **engine half delivered** — `presentSceneExit()` (`src/ui/scene-exit-presentation.ts`) renders the sequenced `sceneBanner` (act/scene title → outcome word → route) from injected SLL anchors, with one shared `COMMON_SFX_KEYS` cue and an instant reduced-motion collapse; `runSceneTransition` keeps the camera motion. The `scene-exit`-record *data* remains the beat-sheet/game side | small–medium | feature | [G9](#g9) — **engine delivered** by `CG-0MWR0BJBU005TDTT`; the `scene-exit`-record data remains the game/episode-runner side |
+| B7 Keyboard choice navigation and overlay focus | the keyboard path in [§3.4.4](#344-keyboard-and-touch-input-paths) | **engine delivered** — `attachChoiceNavigation()` and `attachOverlayFocus()` ship in `src/ui/keyboard-navigation.ts`, with a stack-aware Escape that closes only the topmost modal; the panels keep their own toggle keys (`?` for Help, Escape for Settings) | small | task | [G11](#g11) — **engine delivered** by `CG-0MWR0BKIT0084ZID` |
+| B8 Shared verbosity preference | the Full/Concise toggle in [§3.4.2](#342-verbosity-and-tooltips) | delivered: `getVerbosity()`/`setVerbosity()` persist under `tce-verbosity`, and `SettingsPanel` renders the selector when `hasVerbosity` is set | extra-small | task | [G12](#g12) — delivered (`CG-0MWR0BL4Q000OYG6`) |
 | B9 Deterministic replay adapter | the replay guarantees in [§3.5.4](#354-replay) | the replay tool is engine code but a game's adapter is a build-epic deliverable; no adapter exists for this game | small | task | [G13](#g13) — deferred to the build epic |
 
 Deliberately **not** gaps: SLL zones (a per-game layout document admits any
@@ -2525,10 +2539,14 @@ The contract is pinned by one unit suite and four review checks.
 - **No automated contrast audit.** The WCAG targets in
   [§3.4.3](#343-colour-independent-signalling) are a review gate; no engine
   checker measures the rendered palette.
-- **The keyboard path is untestable until B7 lands.** Only the engine's own
-  panel toggles and the narration skip can be exercised at this commit; choice
-  navigation
-  and overlay focus are explicitly a gap, not an assumed capability.
+- **The keyboard path is engine-tested but not human-playtested.**
+  `attachChoiceNavigation` and `attachOverlayFocus` ship with headless unit
+  coverage (digits, arrow wrap, focus traversal, topmost-only Escape, inertness
+  while a modal is open, teardown) and a browser test that drives the real
+  `scene.input.keyboard` and asserts the rendered focus state on a parented
+  overlay ([§6](#6-engine-gap-backlog) G11, `CG-0MWR0BKIT0084ZID`). Whether the
+  focus cue reads well for a keyboard-only player is still the human playtest
+  above, not an assumption of this section.
 - **No touch browser test for the journal paging.** `paginateProse()` is unit
   tested and the spike renders it, but the full game's overlay does not exist yet;
   the touch assertion is a review check until the build epic supplies the scene.
@@ -2898,12 +2916,12 @@ invisible.
 | [G4](#g4) | Resource bounds: per-key min/max, spill at the cap, clamped loss at the floor, reported remainder | [§2.8](#28-resource-model-and-economy) ranges and spill/clamp rules, [§2.8.6](#286-what-the-engine-cannot-express-at-this-commit-named-gaps) item 1 | **delivered** — `createResourceProjection(fields, { bounds, onRemainder })` clamps/spills per declared key, returns a per-key `applied` / `spilled` / `clamped` remainder in declaration order and reports it once per call; the Long Erasure reads the manifest's `resources.bounds` through `readManifestBounds` (`src/story-line/resources.ts`, `example-games/gym/GymLongErasureGame.ts`) | small–medium — the projection's apply seam plus the manifest read-through | feature | **Delivered** — `CG-0MWR0BGVG004UE7X` |
 | [G5](#g5) | Irreversible-resource policy: never grant a declared irreversible key | [§2.8](#28-resource-model-and-economy) `hull`, [§2.8.6](#286-what-the-engine-cannot-express-at-this-commit-named-gaps) item 6, [§2.10](#210-tension-pacing-failure-and-reset-ending-scoring) | **delivered** — the projection carries the irreversible subset, `validateStorylineOptions` reports `irreversible-grant` and the resolution guard refuses the grant while a cost still pays (`src/story-line/resources.ts`, `src/story-line/validate.ts`, `src/story-line/resolve.ts`) | small — the `unknown-resource-key` rule in `src/story-line/content/validate.ts` | task | **Delivered** — `CG-0MWR0BHH9002OQUZ` (`src/story-line/resolve.ts`) |
 | [G6](#g6) | Compound / range conditions ("`hull ≥ 5` **and** `stores ≥ 3`", "at maximum") | [§2.2.5](#225-objective) `Objective.check`, [§2.8.6](#286-what-the-engine-cannot-express-at-this-commit-named-gaps) item 4 | `Condition` is a single `{field, op, value}` (`src/story-line/types.ts`) evaluated once (`evaluateCondition`, `src/story-line/resolve.ts`) | small — `Condition` + `evaluateCondition` | task | **Deferred to the build epic** (v1 uses one-clause objectives; two clauses are two scenes) |
-| [G7](#g7) | Surfaced affordability: compile an unaffordable option with its shortfall instead of deleting it | [§2.3](#23-how-a-scene-outcome-selects-the-next-beat) option gating, [§2.8.6](#286-what-the-engine-cannot-express-at-this-commit-named-gaps) item 3, [§2.9](#29-writer-content-pipeline-csv-authoring-and-the-review-gate), [§3.6](#36-named-presentation-gaps) B4 | `isOptionAffordable` returns a boolean and `compileStorylineFromEvent` omits the option at draw time; no requirement object reaches the presenter | small — `isOptionAffordable` + the compiled-option shape in `src/story-line/compile.ts` | feature | Filed — `CG-0MWR0BI3S008K9Y6` |
-| [G8](#g8) | Resource HUD: render a game-declared resource set, its bounds and its loss-bearing subset | [§2.8.6](#286-what-the-engine-cannot-express-at-this-commit-named-gaps) item 7, [§3.1](#31-presentation-surfaces-and-sll-zone-names), [§3.4.3](#343-colour-independent-signalling) | `src/ui/index.ts` exports card/hand/pile components and `TokenPileView`, but no component renders a declared resource bag; the spike draws its two-key economy as bespoke text | medium — `src/ui/TokenPileView.ts` + `src/ui/HintBar.ts` | feature | Filed — `CG-0MWR0BIPV0074WLM` |
-| [G9](#g9) | Act/scene transition presentation: scene-exit banner and a sequenced act transition with a reduced-motion path | [§2.3 step D](#23-how-a-scene-outcome-selects-the-next-beat), [§3.1](#31-presentation-surfaces-and-sll-zone-names), [§3.6](#36-named-presentation-gaps) B5 | `src/ui/sceneTransition.ts` animates the camera only; no banner surface, no outcome→route sequence and no rendered scene boundary | small–medium — `src/ui/sceneTransition.ts` + `src/ui/narration-reveal.ts` | feature | Filed — `CG-0MWR0BJBU005TDTT` |
-| [G10](#g10) | Retire the legacy `act` / `clockCost` CSV columns and add the migration check | [§2.1](#21-composition-contract-who-owns-what), [§2.9](#29-writer-content-pipeline-csv-authoring-and-the-review-gate) ("the two retired columns"), [§2.4](#24-how-the-beat-sheet-composes-with-story-line) | `src/story-line/content/adapters.ts` still declares both as Gym columns and as `editableColumns`; the spike reads `clockCost` from the CSV | small — the adapter column declaration + `missing-column` diagnostic | chore | Filed — `CG-0MWR0BJXI007UINE` |
-| [G11](#g11) | Keyboard choice navigation and overlay focus order (`1`–`6` / arrows + Enter, Escape topmost-only) | [§3.4.4](#344-keyboard-and-touch-input-paths), [§3.6](#36-named-presentation-gaps) B7, [§3.8](#38-what-this-section-does-not-prove) | only `HelpPanel` / `SettingsPanel` toggle keys and `getEndTurnKeybind()` are bound; no choice-list navigator or focus helper is exported from `src/ui/index.ts` | small — `HelpPanel`'s keydown lifecycle + `OverlayManager` | task | Filed — `CG-0MWR0BKIT0084ZID` |
-| [G12](#g12) | Shared verbosity preference (Full / Concise) in `SettingsStore` and `SettingsPanel` | [§3.4.2](#342-verbosity-and-tooltips), [§3.6](#36-named-presentation-gaps) B8 | `SettingsStore` persists tooltips and the end-turn keybind, `ReducedMotion` persists reduced motion; no verbosity key exists, and `extraToggles` is game-local | extra-small — the tooltips toggle in `SettingsStore` + `SettingsPanel` | task | Filed — `CG-0MWR0BL4Q000OYG6` |
+| [G7](#g7) | Surfaced affordability: compile an unaffordable option with its shortfall instead of deleting it | [§2.3](#23-how-a-scene-outcome-selects-the-next-beat) option gating, [§2.8.6](#286-what-the-engine-cannot-express-at-this-commit-named-gaps) item 3, [§2.9](#29-writer-content-pipeline-csv-authoring-and-the-review-gate), [§3.6](#36-named-presentation-gaps) B4 | **delivered (engine)** — `optionAffordability` returns the requirement object (every unmet key, `available` through `readResource`), `isOptionAffordable` is its boolean projection, the opt-in `'surface'` policy keeps condition-passing options with their computed `affordability` in both omission seams (registry compile + episode-runner beat entry), and resolution refuses an unaffordable surfaced option with a structured shortfall (`src/story-line/compile.ts`, `src/story-line/resolve.ts`, `src/story-line/episode-runner.ts`) | small — `isOptionAffordable` + the compiled-option shape in `src/story-line/compile.ts` | feature | **Delivered** — `CG-0MWR0BI3S008K9Y6` (the disabled-option **visual** remains the presentation surface's work, [§3.6](#36-named-presentation-gaps) B4) |
+| [G8](#g8) | Resource HUD: render a game-declared resource set, its bounds and its loss-bearing subset | [§2.8.6](#286-what-the-engine-cannot-express-at-this-commit-named-gaps) item 7, [§3.1](#31-presentation-surfaces-and-sll-zone-names), [§3.4.3](#343-colour-independent-signalling) | **delivered** — `ResourceHud` (`src/ui/ResourceHud.ts`, exported from `@ui`) renders one labelled item per caller-declared key in declaration order, prints `value / max` for bounded keys, prints the `full` / `empty` / `irreversible` markers with secondary colour cues and updates through `setResources(bag)` (one pop tween, at most one SFX, instant and silent under reduced motion); the declaration is plain data, so `src/ui` still does not import `@story-line` | medium — `src/ui/TokenPileView.ts` + `src/ui/HintBar.ts` | feature | **Delivered** — `CG-0MWR0BIPV0074WLM` (`src/ui/ResourceHud.ts`; Gym adoption `CG-0MWZ9WDWS004NJ8Y`) |
+| [G9](#g9) | Act/scene transition presentation: scene-exit banner and a sequenced act transition with a reduced-motion path | [§2.3 step D](#23-how-a-scene-outcome-selects-the-next-beat), [§3.1](#31-presentation-surfaces-and-sll-zone-names), [§3.6](#36-named-presentation-gaps) B5 | **engine delivered** — `presentSceneExit()` (`src/ui/scene-exit-presentation.ts`) renders the sequenced `sceneBanner` from injected SLL anchors (title → outcome → route, one `ROUND_END`/`TURN_CHANGE` cue, instant under reduced motion); `GymLongErasureScene` wires it at the act turn and the layout gains a `sceneBanner` zone. The `scene-exit`-record *data* remains the game/episode-runner side | small–medium — `src/ui/scene-exit-presentation.ts` (planner + renderer) over the `sceneTransition` / `narration-reveal` precedents | feature | **Delivered** — `CG-0MWR0BJBU005TDTT` (presentation surface + API) |
+| [G10](#g10) | Retire the legacy `act` / `clockCost` CSV columns and add the migration check | [§2.1](#21-composition-contract-who-owns-what), [§2.9](#29-writer-content-pipeline-csv-authoring-and-the-review-gate) ("the two retired columns"), [§2.4](#24-how-the-beat-sheet-composes-with-story-line) | **delivered** — `src/story-line/content/adapters.ts` declares neither column; `GymLongErasureGame` resolves act and pacing from `long-erasure-episode.json`, and the generated graph manifest carries no `fields.act` / `fields.clockCost` | small — the adapter column declaration + `missing-column` diagnostic | chore | **Delivered** — `CG-0MWR0BJXI007UINE` |
+| [G11](#g11) | Keyboard choice navigation and overlay focus order (`1`–`9` / arrows + Enter, Escape topmost-only) | [§3.4.4](#344-keyboard-and-touch-input-paths), [§3.6](#36-named-presentation-gaps) B7, [§3.8](#38-what-this-section-does-not-prove) | **delivered (engine)** — `attachChoiceNavigation()` (in-range digits, arrow wrap, Enter/Space activation, inert while a managed overlay is open) and `attachOverlayFocus()` (list-order Tab/Shift+Tab traversal, Enter/Space activation, stack-aware Escape, visible focus contract) ship in `src/ui/keyboard-navigation.ts` with a headless seam and a node-safe manifest entry; `HelpPanel` / `SettingsPanel` keep their own toggle keys | small — `HelpPanel`'s keydown lifecycle + `OverlayManager` | task | **Delivered** — `CG-0MWR0BKIT0084ZID` |
+| [G12](#g12) | Shared verbosity preference (Full / Concise) in `SettingsStore` and `SettingsPanel` | [§3.4.2](#342-verbosity-and-tooltips), [§3.6](#36-named-presentation-gaps) B8 | delivered: `getVerbosity()`/`setVerbosity()` persist under `tce-verbosity`, and `SettingsPanel` renders the selector when `hasVerbosity` is set | extra-small — the tooltips toggle in `SettingsStore` + `SettingsPanel` | task | Delivered — `CG-0MWR0BL4Q000OYG6` |
 | [G13](#g13) | Deterministic replay adapter + fixture for this game | [§3.5.4](#354-replay), [§3.6](#36-named-presentation-gaps) B9, [§5.2](#52-verification-the-build-epic-must-add-named-gaps) | the engine seam is present (`scripts/replay.ts` + `scripts/adapters/ReplayAdapter.ts`); no adapter or fixture for this game exists | small — the Golf replay adapter as the reference implementation | task | **Deferred to the build epic** (game-owned deliverable, not engine work) |
 | [G14](#g14) | CSV authoring ergonomics for writers (the spike's five frictions) | [§2.9.7](#297-the-spikes-five-authoring-frictions-resolved-or-known-limits) | delivered: `add-option`, `add-linked-card`, `add-card --after`, `--context` / `--epilogue` and the per-file `#resources:` declaration close all five frictions on the CLI | small — `src/story-line/content/author.ts` + `src/story-line/content/mutate.ts` | chore | **Delivered** — `CG-0MWQYDC7D003G4ON` |
 
@@ -3136,8 +3154,29 @@ compiled-option shape. The arithmetic already exists; the change is an additive
 field and a policy switch (omit by default, surface on request), so every current
 caller keeps its behaviour.
 
-**Disposition.** **Filed** — `CG-0MWR0BI3S008K9Y6` (`feature`, medium, effort
-`S`). Blocked by the GDD epic.
+**Delivered.** `optionAffordability(option, resources, declared)`
+(`src/story-line/compile.ts`) returns `{ affordable: true }` or
+`{ affordable: false, shortfall: [{ key, required, available }] }` — every unmet
+key in the option's declared cost order, `available` read through `readResource`
+(an absent or undeclared key reads as `0`) — and `isOptionAffordable` is its
+boolean projection, so the two can never drift. The policy is one value threaded
+from `createStorylineSystem({ affordabilityPolicy })` into **both** omission
+seams: the registry compile (`compileStorylineFromEvent`, with a per-call
+override) and the episode runner's beat-entry gate. Under the default `'omit'`
+the compiled and presented shapes are unchanged; under `'surface'` every
+condition-passing option is kept with its computed `affordability` and the
+presented list stays frozen and deterministic. Resolution refuses an
+unaffordable surfaced option with a structured
+`refusal: { reason: 'unaffordable', shortfall }` (re-checked against the current
+resources, so a player who later earns the price is not blocked) and the episode
+runner reports it with `next: 'continue'`, keeping the run at the beat. Guards
+(`content/guard.ts`, `content/scene-guard.ts`) keep omission semantics, so no
+analysis result changes. What remains is the presentation half: a disabled
+visual, the shortfall wording (`2 charge needed`) and any toast.
+
+**Disposition.** **Delivered** — engine half by `CG-0MWR0BI3S008K9Y6`
+(`feature`, medium, effort `S`); the visual surface is [§3.6](#36-named-presentation-gaps)
+B4's presentation work.
 
 #### <a id="g8"></a>G8 — Resource HUD
 
@@ -3160,8 +3199,34 @@ seam exists (`StorylineResourceProjection.getResources`), the presenter does not
 is a reusable component with labels, bounds display, a colour-independent
 loss marker and a reduced-motion update path.
 
-**Disposition.** **Filed** — `CG-0MWR0BIPV0074WLM` (`feature`, medium, effort
-`M`). Blocked by the GDD epic.
+**Delivered.** `ResourceHud` (`src/ui/ResourceHud.ts`, exported from the `@ui`
+barrel) renders **one labelled item per caller-declared key, in declaration
+order**, reading each value from the caller's resource bag. The declaration is
+plain data — `declaredKeys`, `resources`, `bounds`, `irreversible` and `labels`
+— so `src/ui` still does not import `@story-line`: the bag comes from
+`StorylineResourceProjection.getResources`, the bounds from the manifest's
+`readManifestBounds`, and the loss-bearing subset from the projection's
+`irreversible`. A bounded key prints `value / max` (for example `Morale 5 / 8`);
+a key at a declared edge prints `full` or `empty`; and a key in the irreversible
+subset prints the word `irreversible`. Each printed marker also carries a
+secondary colour cue, so colour is never the only channel
+([§3.4.3](#343-colour-independent-signalling)); an irreversible cue outlives a
+transient edge state. `setResources(bag)` updates only the texts that changed
+(no re-flow), plays one short pop tween and **at most one** `COMMON_SFX_KEYS`
+SFX per update through an injected `SoundManager`, snaps instantly and silently
+under reduced motion (the caller-resolved `getEffectiveReducedMotion()` flag,
+also settable at runtime through `setReducedMotion`), and is a silent no-op
+without a manager. `destroy()` is idempotent. The Gym's `GymLongErasureScene`
+adopts it at the SLL-resolved `statusBar.resources` anchor, feeding every
+declaration from the committed episode manifest and the live run's values, so
+the five-key economy renders without bespoke scene text. The component is
+documented in [the developer guide](../DEVELOPER.md#resource-hud-resourcehud)
+and covered by `tests/ui/resourceHud.test.ts` plus the scene's browser suite.
+
+**Disposition.** **Delivered** — epic `CG-0MWR0BIPV0074WLM` (`feature`,
+medium, effort `M`): the component landed in `CG-0MWZ9W5SF0094QHM` /
+`CG-0MWZ9W8VG008LUZS` / `CG-0MWZ9W9F5001ZPF2` and the Gym adoption in
+`CG-0MWZ9WDWS004NJ8Y`.
 
 #### <a id="g9"></a>G9 — Act/scene transition presentation
 
@@ -3170,15 +3235,22 @@ objective result), then the route, then the next beat — with an act-transition
 motion and a reduced-motion fallback ([§3.1](#31-presentation-surfaces-and-sll-zone-names)
 `sceneBanner`, [§3.6](#36-named-presentation-gaps) B5).
 
-**Why the engine cannot do it at this commit.** Correcting B5's first phrasing: a shared
-camera transition **does** ship — `runSceneTransition` in
+**Why the engine cannot do it at this commit.** *(Historical — delivered by G9.)* A shared
+camera transition already shipped — `runSceneTransition` in
 `src/ui/sceneTransition.ts` fades or slides the camera and returns immediately
-under reduced motion. What does not exist is the **banner surface and the
+under reduced motion. What did not exist was the **banner surface and the
 sequence**: no act/scene title component, no presentation of the objective
-result before routing, and no rendered precedent — the spike has no scene
-boundary (`example-games/gym/GymLongErasureGame.ts`) and its layout declares
-`statusBar`, `narrative`, `options`, `feedback`, `journal`, `controls`, with no
-`sceneBanner` zone (`example-games/gym/layouts/gym-long-erasure.layout.json`).
+result before routing, and no rendered precedent. The presentation surface now
+ships as `presentSceneExit()` (`src/ui/scene-exit-presentation.ts`): a pure
+`planSceneExitPresentation()` schedule (title → outcome → route) and a
+renderer that references the framework only through elided types, positioned
+entirely from the layout's `sceneBanner`
+zone, with `resolveSceneExitSfxKey()` picking one `COMMON_SFX_KEYS` cue and a
+single instant step under reduced motion. `GymLongErasureScene` is the rendered
+precedent (act turn) and
+`example-games/gym/layouts/gym-long-erasure.layout.json` declares the
+`sceneBanner` zone. The `scene-exit`-record **data** remains the
+game/episode-runner side.
 
 **Nearest precedent and effort band.** **Small–medium**:
 `src/ui/sceneTransition.ts` (timed transition + reduced-motion skip),
@@ -3187,9 +3259,11 @@ and `src/ui/Overlay.ts` (`createOverlayBackground` / `dismissOverlay` depth
 conventions). Every primitive exists; the work is composition, SLL wiring and
 SFX.
 
-**Disposition.** **Filed** — `CG-0MWR0BJBU005TDTT` (`feature`, medium, effort
-`M`). Blocked by the GDD epic. It depends on the runner (G1) for an outcome to
-present, but the presentation module can land independently.
+**Disposition.** **Delivered** — `CG-0MWR0BJBU005TDTT` (`feature`, medium,
+effort `M`). The presentation surface and its API ship in
+`src/ui/scene-exit-presentation.ts` (exported from the `@ui` barrel and listed
+in the node-safe manifest), with the Gym act-turn precedent and docs; the
+`scene-exit`-record *data* remains the game/episode-runner side.
 
 #### <a id="g10"></a>G10 — Retire the legacy `act` / `clockCost` columns
 
@@ -3199,25 +3273,30 @@ rule: act membership is `scene.id` under `act.scenes`, pacing is
 retire, a writer on the GDD game can still author beat-sheet data in the wrong
 place.
 
-**Why the engine cannot do it at this commit.** `src/story-line/content/adapters.ts`
-declares `act` and `clockCost` as Gym game columns **and** lists both in
-`editableColumns`, with defaults. `example-games/gym/GymLongErasureGame.ts` reads
-`clockCost` from the CSV for its pressure clock. The migration check
-(`clock-cost-mismatch`) is part of the manifest validator (G2), which does not
-exist yet.
+**Why the engine cannot do it at this commit.** *(Historical — delivered by
+G10.)* `src/story-line/content/adapters.ts` declared `act` and `clockCost` as
+Gym game columns **and** listed both in `editableColumns`, with defaults.
+`example-games/gym/GymLongErasureGame.ts` read `clockCost` from the CSV for its
+pressure clock. The migration check (`clock-cost-mismatch`) is part of the
+manifest validator (G2), delivered after this gap was filed.
 
 **Nearest precedent and effort band.** **Small**: the adapter's column
 declaration and the `missing-column` diagnostic in
 `src/story-line/content/validate.ts`. A content-format change with a migration,
 not new machinery.
 
-**Disposition.** **Filed** — `CG-0MWR0BJXI007UINE` (`chore`, low, effort `S`).
-Blocked by the GDD epic and by G2.
+**Disposition.** **Delivered** — `CG-0MWR0BJXI007UINE` (`chore`, low, effort `S`).
+The adapter no longer declares either column; `long-erasure.csv` and every
+fixture are migrated; `GymLongErasureGame` resolves act membership and pacing
+from `long-erasure-episode.json` (a card absent from the beat sheet is a loud
+`invalid-content` error); the generated graph artefacts carry no
+`fields.act` / `fields.clockCost`; and `clock-cost-mismatch` remains in the
+§2.4 union as a documented, permanently-green no-op.
 
 #### <a id="g11"></a>G11 — Keyboard choice navigation and overlay focus order
 
 **What it unlocks.** The keyboard path of
-[§3.4.4](#344-keyboard-and-touch-input-paths): choose an option with `1`–`6` or
+[§3.4.4](#344-keyboard-and-touch-input-paths): choose an option with `1`–`9` or
 arrows + Enter, traverse focus in an open overlay, activate with Enter/Space and
 close only the topmost modal with Escape
 ([§3.2](#32-overlay-behaviour)). Without it the accessibility contract's keyboard
@@ -3233,10 +3312,32 @@ focus-trap or focus-order helper is exported from `src/ui/index.ts`.
 **Nearest precedent and effort band.** **Small**: the keydown listener lifecycle
 in `src/ui/HelpPanel.ts` (register, and `off` on destroy) and
 `src/ui/OverlayManager.ts` (one live modal, ordered open/close). One navigator
-helper plus focus handling on the existing overlay primitives.
+module plus focus handling over the existing overlay primitives — no overlay
+primitive signature changed.
 
-**Disposition.** **Filed** — `CG-0MWR0BKIT0084ZID` (`task`, low, effort `S`).
-Blocked by the GDD epic.
+**Delivered.** `src/ui/keyboard-navigation.ts` exports two additive helpers from
+the `@ui` barrel — `attachChoiceNavigation()` and `attachOverlayFocus()` — each
+returning an idempotent disposer and tearing down on scene `shutdown`:
+
+- `attachChoiceNavigation(scene, { count, onChoose, onHighlight?, keys?, keyboard?, lifecycle?, isBlocked? })`
+  maps in-range `1`–`9` to option indices, moves the highlight with all four
+  arrows (wrapping both ends), activates with Enter/Space, and is inert while a
+  managed overlay is open or `isBlocked()` returns `true`.
+- `attachOverlayFocus(scene, focusables, { onEscape, onFocusChange?, keyboard?, lifecycle? })`
+  traverses the supplied `OverlayFocusable[]` in list order (Tab / Shift+Tab,
+  wrapping), activates with Enter/Space, reports focus through `onFocusChange`
+  and `setFocusVisual`, and calls `onEscape` only for the **topmost** managed
+  overlay — with no frame attached it does not observe Escape at all, so
+  `SettingsPanel`'s default Escape toggle keeps working (GDD §3.2 rule 3).
+
+`HelpPanel` (`toggleKey`, default `FORWARD_SLASH` = `?`) and `SettingsPanel`
+(`toggleKey`, default `Escape`) keep their own lifecycle and are unmodified;
+the new Escape handler is stack-aware rather than a competing global listener.
+
+**Disposition.** **Delivered** — `CG-0MWR0BKIT0084ZID` (`task`, low, effort `S`),
+with headless unit coverage (digits, out-of-range, arrow wrap, activation,
+focus traversal/wrap, topmost-only Escape, modal inertness, disposer/shutdown
+teardown) and a browser test against the real `scene.input.keyboard`.
 
 #### <a id="g12"></a>G12 — Shared verbosity preference
 
@@ -3254,8 +3355,9 @@ game-local with no shared persistence.
 in `SettingsStore` plus the `extraToggles` wiring in `SettingsPanel`. One storage
 key, one getter/setter pair, one panel toggle.
 
-**Disposition.** **Filed** — `CG-0MWR0BL4Q000OYG6` (`task`, low, effort `XS`).
-Blocked by the GDD epic.
+**Disposition.** **Delivered** — `CG-0MWR0BL4Q000OYG6` (`task`, low, effort `XS`).
+`getVerbosity()`/`setVerbosity()` persist under `tce-verbosity`, and
+`SettingsPanel` renders the Full/Concise selector when `hasVerbosity` is set.
 
 #### <a id="g13"></a>G13 — Deterministic replay adapter and fixture
 
@@ -3318,9 +3420,9 @@ this backlog reaches.
 |---|---|---|---|
 | Beat-sheet / objective layer | **Confirmed — the build epic's core.** Not one gap but three that ship together: the runtime layer, the manifest contract that describes it and the guard that proves it. | [G1](#g1), [G2](#g2), [G3](#g3) | `src/story-line/compile.ts`, `src/story-line/resolve.ts`, `src/story-line/content/manifest.ts`, `src/story-line/content/guard.ts` |
 | Arbitrary-resource generalisation follow-through | **Mostly landed; the follow-through is real but split.** The declared set, declared-key deltas, `unknown-resource-key` and the irreversibility guarantee shipped (`src/story-line/resources.ts`, `src/story-line/validate.ts`, `src/story-line/content/validate.ts`). What did **not** ship: bounds/clamping, structured affordability and compound conditions. | [G4](#g4), [G5](#g5) (delivered), [G6](#g6) (and [G7](#g7) for affordability) | `applyResourceDelta` is unbounded; `Condition` is single-clause; the irreversible subset is enforced by the projection and validate.ts |
-| CSV extension follow-through | **No single missing capability; the remaining work is split two ways.** The CSV vocabulary (`#cost` / `#extra` / `#when` / `#says`, `resources`, prose columns), the validator, the guard and the editor shipped, and the authoring ergonomics landed ([G14](#g14), delivered). Remaining: retire the legacy columns and validate the manifest/CSV agreement. | [G10](#g10), [G2](#g2), [G14](#g14) | `src/story-line/content/adapters.ts` still declares `act` / `clockCost`; `CG-0MWQYDC7D003G4ON` delivered the authoring CLI ergonomics |
-| Resource HUD | **Confirmed.** No component renders a declared resource bag; the spike draws its two-key economy by hand. The zone itself is layout data and is not the gap. | [G8](#g8) (with [G7](#g7) for the affordability presentation) | `src/ui/index.ts` (no resource component), `src/ui/TokenPileView.ts` (nearest precedent) |
-| Act/scene transition presentation | **Confirmed, but narrower than first stated.** A camera transition ships (`runSceneTransition`); the banner surface, the outcome→route sequence and any rendered scene boundary do not. | [G9](#g9) | `src/ui/sceneTransition.ts`, `example-games/gym/layouts/gym-long-erasure.layout.json` (no `sceneBanner` zone) |
+| CSV extension follow-through | **No single missing capability; the remaining work split two ways and both have now landed.** The CSV vocabulary (`#cost` / `#extra` / `#when` / `#says`, `resources`, prose columns), the validator, the guard and the editor shipped; the authoring ergonomics landed ([G14](#g14), delivered); the legacy columns retired and the manifest/CSV agreement was validated ([G10](#g10), [G2](#g2), both delivered). | [G10](#g10), [G2](#g2), [G14](#g14) | `src/story-line/content/adapters.ts` declares neither `act` nor `clockCost`; `example-games/gym/GymLongErasureGame.ts` resolves both from the episode manifest |
+| Resource HUD | **Delivered.** The declared set, its bounds and its loss-bearing subset now render through the shared `ResourceHud`; the zone itself was layout data and remains so. | [G8](#g8) (with [G7](#g7) for the affordability presentation) | `src/ui/ResourceHud.ts`, `example-games/gym/scenes/GymLongErasureScene.ts` |
+| Act/scene transition presentation | **Confirmed, but narrower than first stated — since delivered.** A camera transition shipped (`runSceneTransition`); the banner surface, the outcome→route sequence and the rendered scene boundary were the gap. They ship in `src/ui/scene-exit-presentation.ts` with the Gym `sceneBanner` zone. | [G9](#g9) | `src/ui/scene-exit-presentation.ts`, `example-games/gym/layouts/gym-long-erasure.layout.json` (`sceneBanner` zone) |
 
 ### 6.5 What is deliberately not a gap
 
@@ -3351,12 +3453,12 @@ backlog honest: a reviewer can see the claim was checked, not avoided.
 | G4 | `CG-0MWR0BGVG004UE7X` | feature | medium | M | GDD epic | **Delivered** — `createResourceProjection(fields, { bounds, onRemainder })` spill/clamp + per-key remainder, with the Long Erasure reading the manifest's `resources.bounds` |
 | G5 | `CG-0MWR0BHH9002OQUZ` | task | medium | S | GDD epic | **Delivered** — `irreversible` projection + `irreversible-grant` diagnostic + runtime guard |
 | G6 | — | task | — | — | — | **Deferred** — one-clause objectives are the v1 model |
-| G7 | `CG-0MWR0BI3S008K9Y6` | feature | medium | S | GDD epic | blocked, scheduled past the GDD close |
-| G8 | `CG-0MWR0BIPV0074WLM` | feature | medium | M | GDD epic | blocked, scheduled past the GDD close |
-| G9 | `CG-0MWR0BJBU005TDTT` | feature | medium | M | GDD epic | blocked, scheduled past the GDD close |
-| G10 | `CG-0MWR0BJXI007UINE` | chore | low | S | GDD epic, G2 | blocked, scheduled past the GDD close |
-| G11 | `CG-0MWR0BKIT0084ZID` | task | low | S | GDD epic | blocked, scheduled past the GDD close |
-| G12 | `CG-0MWR0BL4Q000OYG6` | task | low | XS | GDD epic | blocked, scheduled past the GDD close |
+| G7 | `CG-0MWR0BI3S008K9Y6` | feature | medium | S | GDD epic | **Delivered** — surfaced affordability: `optionAffordability` requirement object + opt-in `'surface'` policy in both omission seams + structured resolution refusal |
+| G8 | `CG-0MWR0BIPV0074WLM` | feature | medium | M | GDD epic | **Delivered** — `ResourceHud` (declared resource set, bounds display, printed `full` / `empty` / `irreversible` markers, animated/SFX value updates with a reduced-motion snap) + Gym adoption `CG-0MWZ9WDWS004NJ8Y` |
+| G9 | `CG-0MWR0BJBU005TDTT` | feature | medium | M | GDD epic | **Delivered** — `presentSceneExit()` sequenced `sceneBanner` (`src/ui/scene-exit-presentation.ts`, node-safe) + Gym act-turn precedent; the `scene-exit`-record data remains the game/episode-runner side |
+| G10 | `CG-0MWR0BJXI007UINE` | chore | low | S | GDD epic, G2 | **Delivered** — the adapter declares neither retired column; `long-erasure.csv` + fixtures migrated; act/pacing resolve from `long-erasure-episode.json`; `clock-cost-mismatch` retained as a documented no-op |
+| G11 | `CG-0MWR0BKIT0084ZID` | task | low | S | GDD epic | **Delivered** — shared keyboard helpers in `src/ui/keyboard-navigation.ts` (`attachChoiceNavigation`, `attachOverlayFocus`) with unit + browser coverage |
+| G12 | `CG-0MWR0BL4Q000OYG6` | task | low | XS | GDD epic | **Delivered** — `getVerbosity()`/`setVerbosity()` (`tce-verbosity`) + `SettingsPanel` Full/Concise selector behind `hasVerbosity` |
 | G13 | — | task | — | — | — | **Deferred** — game-owned replay adapter |
 | G14 | `CG-0MWQYDC7D003G4ON` | chore | — | — | — | **Delivered** — authoring CLI ergonomics |
 
@@ -3380,7 +3482,7 @@ was delivered *by G1* — G5 has since been delivered by its own item):
 - **G9** act/scene transition presentation (`CG-0MWR0BJBU005TDTT`).
 - **G13** replay adapter — deferred to the game repo.
 - **G7** surfaced affordability (`CG-0MWR0BI3S008K9Y6`) and **G8** resource HUD
-  (`CG-0MWR0BIPV0074WLM`).
+  (`CG-0MWR0BIPV0074WLM`, since delivered).
 - **Transcript event emission** (§3.5.3's eight-event table) and
   `TranscriptStore` wiring — a follow-up child.
 - **Migrating `GymLongErasureGame.ts`** onto the runner.
@@ -3618,11 +3720,11 @@ is an unfiled gap or one of the deferred entries `G6` / `G13`.
 | Resource bounds and spill/clamp reporting | [§2.8](#28-resource-model-and-economy) | [G4](#g4) | small–medium | `CG-0MWR0BGVG004UE7X` |
 | Irreversible-resource policy (`hull` is never granted) | [§2.8.2](#282-per-key-contract), [§2.10.2](#2102-irreversible-loss-hull-as-the-dial) | [G5](#g5) | small | `CG-0MWR0BHH9002OQUZ` (delivered) |
 | Surfaced affordability (an unaffordable door is shown, not deleted) | [§2.3](#23-how-a-scene-outcome-selects-the-next-beat), [§2.10.1](#2101-the-clock-a-visible-per-scene-budget) T5 | [G7](#g7) | small | `CG-0MWR0BI3S008K9Y6` |
-| Resource HUD for the declared five-key bag | [§3.1](#31-presentation-surfaces-and-sll-zone-names), [§3.4.3](#343-colour-independent-signalling) | [G8](#g8) | medium | `CG-0MWR0BIPV0074WLM` |
+| Resource HUD for the declared five-key bag | [§3.1](#31-presentation-surfaces-and-sll-zone-names), [§3.4.3](#343-colour-independent-signalling) | [G8](#g8) | medium | `CG-0MWR0BIPV0074WLM` (delivered) |
 | Scene-exit banner and sequenced act transition (with reduced motion) | [§2.3](#23-how-a-scene-outcome-selects-the-next-beat), [§3.1](#31-presentation-surfaces-and-sll-zone-names) | [G9](#g9) | small–medium | `CG-0MWR0BJBU005TDTT` |
-| Retire the legacy `act` / `clockCost` CSV columns | [§2.1](#21-composition-contract-who-owns-what), [§2.9](#29-writer-content-pipeline-csv-authoring-and-the-review-gate) | [G10](#g10) | small | `CG-0MWR0BJXI007UINE` |
-| Keyboard choice navigation and overlay focus order | [§3.4.4](#344-keyboard-and-touch-input-paths) | [G11](#g11) | small | `CG-0MWR0BKIT0084ZID` |
-| Shared verbosity preference (Full / Concise) | [§3.4.2](#342-verbosity-and-tooltips) | [G12](#g12) | extra-small | `CG-0MWR0BL4Q000OYG6` |
+| Retire the legacy `act` / `clockCost` CSV columns | [§2.1](#21-composition-contract-who-owns-what), [§2.9](#29-writer-content-pipeline-csv-authoring-and-the-review-gate) | [G10](#g10) | small | `CG-0MWR0BJXI007UINE` (delivered) |
+| Keyboard choice navigation and overlay focus order | [§3.4.4](#344-keyboard-and-touch-input-paths) | [G11](#g11) | small | `CG-0MWR0BKIT0084ZID` (delivered) |
+| Shared verbosity preference (Full / Concise) | [§3.4.2](#342-verbosity-and-tooltips) | [G12](#g12) | extra-small | `CG-0MWR0BL4Q000OYG6` — delivered |
 | Writer authoring ergonomics for the v1 volume | [§2.9.7](#297-the-spikes-five-authoring-frictions-resolved-or-known-limits) | [G14](#g14) | small | `CG-0MWQYDC7D003G4ON` (delivered) |
 
 **The disposition check.** Every row names a live Worklog item that already

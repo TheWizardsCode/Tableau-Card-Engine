@@ -24,6 +24,51 @@ npx vitest run tests/gym/*.test.ts
 npx vitest run --project browser tests/gym/*.browser.test.ts
 ```
 
+## Router Index Layout
+
+The router (`GymRouterScene`) presents the catalogue as a **grouped, scrollable,
+icon-led directory** rather than a fixed grid:
+
+- Entries are grouped by `GymSceneEntry.category` and rendered under category
+  headings in `GYM_SCENE_CATEGORY_ORDER` order. Adding a scene to an existing
+  group needs only a catalogue entry; re-grouping is a `category` change.
+- Each row shows an SVG icon (`public/assets/gym-icons/<iconKey>.svg`), the
+  full title, the **full untruncated description**, and an `[ Open ]`
+  affordance. A missing icon degrades to a placeholder glyph.
+- The content region scrolls with wheel, drag and touch input, is clipped
+  through the renderer-aware `createContainerClip` helper, and shows a visible
+  track bar. The page layout is declared in
+  [`gym-router.layout.json`](../../example-games/gym/layouts/gym-router.layout.json)
+  (SLL) — no hardcoded page pixel positions.
+- The `[ Menu ]` button, title/subtitle and the **Animate Transitions** toggle
+  are preserved; the fade honours the reduced-motion preference.
+- Row activation owns the whole pointer gesture: a row opens only when the
+  press began inside the index's scroll viewport, so the trailing release of
+  the click that opened the index (the Game Selector activates on
+  `pointerdown`) can never activate a row. A few pixels of drift still count
+  as a click (12 px mouse / 18 px touch); a deliberate drag scrolls instead.
+- Every visit starts clean: per-run state (navigation latch, scroll offset,
+  rows, headings, clip, track bar) is reset in `create()`, because Phaser
+  reuses the scene instance across `scene.start` — leaving and returning (e.g.
+  via a demo's `[ Menu ]` button) keeps the index fully interactive.
+
+Groups (catalogue order within each group):
+
+| Group | Scenes |
+|---|---|
+| **Cards & State** | Deck & Seeded RNG, Hand & Pile Interactions, Undo / Redo, Transcript Recording, Save / Load State |
+| **UI & Layout** | Overlay & UI Config, I18n / Localisation, Screen Layout Language (SLL), Layout Ownership, Tooltip Manager, HUD Components, Parameterized Overlay, Right-Click Context Menu |
+| **Rules & Boards** | Market Offer Engine, Spatial Rules: Grid & Pathfinding, Token Pile View, Rule Engine: LegalityResult + EconomyLedger |
+| **AI & Systems** | Audio & Feedback Config, AI Strategy Framework, In-game DLC Gate |
+| **Graphics & Assets** | Shader & Blend Spike, Lighting Spike, SVG Rasterisation Pipeline, DPR Resolution Comparison |
+| **Storyline & Narrative** | Storyline, The Long Erasure |
+
+The grouping lives in [`GymRegistry.ts`](../../example-games/gym/GymRegistry.ts)
+(`category` + `GYM_SCENE_CATEGORY_ORDER`, grouped by
+`groupGymScenesByCategory()`), and the icon path comes from
+`getGymSceneIconPath()`. Icons are original in-house CC0 artwork — see
+`public/assets/CREDITS.md`.
+
 ## Demo Scenes
 
 | Scene | Key | Core APIs | Source | Tests |
@@ -44,7 +89,8 @@ npx vitest run --project browser tests/gym/*.browser.test.ts
 | Card Type Index & Synergy Groups *(moved)* | `GymCardIndexScene` | Main Street template getters (`getBusinessTemplates`, `getCommunitySpaceTemplates`, `getEventTemplates`, `getUpgradeTemplates`, `getStaffCardTemplates`), `buildCardTooltipInfo`, `TooltipManager`, `createOverlayDialog`, SLL `anchorPoint` — it browses the Main Street card pool, not a core feature | *Moved to the Main Street game repo* (`example-games/main-street/gym/` in `tce-main-street`; see [multi-repo architecture](../dev/multi-repo-architecture.md#4-coregame-coupling-resolution-f2)) | *Moved with the scene* (Main Street repo) |
 | In-game DLC Gate | `GymDlcUnlockScene` | `createDlcGate` (`DlcGate`, `DlcUnlockReader`), `contentUnlockClientFromWindow` (F5 total read client), SLL `anchorPoint` | [`scenes/GymDlcUnlockScene.ts`](../../example-games/gym/scenes/GymDlcUnlockScene.ts) | [`DlcGate.test.ts`](../../tests/core-engine/DlcGate.test.ts), [`GymDlcUnlock.browser.test.ts`](../../tests/gym/GymDlcUnlock.browser.test.ts), [`GymSceneSmoke.browser.test.ts`](../../tests/gym/GymSceneSmoke.browser.test.ts) |
 | Storyline | `GymStorylineScene` | `createStorylineSystem`, `compileStorylineFromEvent`, `resolveStorylineOption`, `createPendingStorylineChoice`, `defaultStorylineUiAdapter`; authored prose (`context` column + `#says=` option outcomes) through `revealNarration`; CSV-driven catalogue + transitions (`demoCardsFromCsv`, `createDemoState`, `createDemoEngine`, `createDemoRuntime`, `startDemo`, `drawDemoCard`, `applyDemoChoice`) in [`GymStorylineDemo.ts`](../../example-games/gym/GymStorylineDemo.ts) | [`scenes/GymStorylineScene.ts`](../../example-games/gym/scenes/GymStorylineScene.ts), [`GymStorylineDemo.ts`](../../example-games/gym/GymStorylineDemo.ts) | [`GymStorylineDemo.test.ts`](../../tests/gym/GymStorylineDemo.test.ts), [`GymStorylineContent.test.ts`](../../tests/gym/GymStorylineContent.test.ts) (authored prose + frozen mechanics), [`GymStorylineScene.browser.test.ts`](../../tests/gym/GymStorylineScene.browser.test.ts) (context panel, outcome narration), [`GymSceneSmoke.browser.test.ts`](../../tests/gym/GymSceneSmoke.browser.test.ts) |
-| The Long Erasure | `GymLongErasureScene` | Full story-line spike: `createLongErasureRun`, `availableOptions`, `chooseOption`, `advanceClock`, `isComplete`, `runJournal`, `scoreRun` / `buildEpilogue` (all in [`GymLongErasureGame.ts`](../../example-games/gym/GymLongErasureGame.ts)); SLL `anchorPoint` over [`gym-long-erasure.layout.json`](../../example-games/gym/layouts/gym-long-erasure.layout.json); `revealNarration` (authored outcome prose, animated + SFX) and `paginateProse` (the `[ more… ]` narrative panel); `SoundManager` + `COMMON_SFX_KEYS`; `shakeIllegalMove` reason toast; `popTextOrIcon` score pop | [`scenes/GymLongErasureScene.ts`](../../example-games/gym/scenes/GymLongErasureScene.ts), [`GymLongErasureGame.ts`](../../example-games/gym/GymLongErasureGame.ts) | [`GymLongErasureGame.test.ts`](../../tests/gym/GymLongErasureGame.test.ts), [`GymLongErasureScene.browser.test.ts`](../../tests/gym/GymLongErasureScene.browser.test.ts), [`GymLongErasureLayout.test.ts`](../../tests/gym/GymLongErasureLayout.test.ts), [`LongErasureContent.test.ts`](../../tests/gym/LongErasureContent.test.ts) (structure + prohibited-term scan), [`LongErasureProse.test.ts`](../../tests/gym/LongErasureProse.test.ts) (prose contract on real content), [`narration-reveal.test.ts`](../../tests/ui/narration-reveal.test.ts) / [`narration-reveal.browser.test.ts`](../../tests/ui/narration-reveal.browser.test.ts), [`prose-pagination.test.ts`](../../tests/ui/prose-pagination.test.ts), [`GymSceneSmoke.browser.test.ts`](../../tests/gym/GymSceneSmoke.browser.test.ts) |
+| The Long Erasure | `GymLongErasureScene` | Full story-line spike: `createLongErasureRun`, `availableOptions`, `chooseOption`, `advanceClock`, `isComplete`, `runJournal`, `scoreRun` / `buildEpilogue` (all in [`GymLongErasureGame.ts`](../../example-games/gym/GymLongErasureGame.ts)); **`ResourceHud`** (declared resource-set HUD — one labelled item per key, `value / max` bounds, printed `full`/`empty`/`irreversible` markers with secondary colour cues, animated + SFX value pops, reduced-motion snap — fed from the committed episode manifest's `declared`/`labels`/`bounds`/`irreversible` and the run's values via `setResources`); SLL `anchorPoint` over [`gym-long-erasure.layout.json`](../../example-games/gym/layouts/gym-long-erasure.layout.json); `revealNarration` (authored outcome prose, animated + SFX), `paginateProse` (the `[ more… ]` narrative panel) and `presentSceneExit` (the act-boundary banner — closing act → outcome word → route ahead, from the layout's `sceneBanner` zone, `ROUND_END` on an act close, instant under reduced motion); `SoundManager` + `COMMON_SFX_KEYS`; `shakeIllegalMove` reason toast; `popTextOrIcon` score pop | [`scenes/GymLongErasureScene.ts`](../../example-games/gym/scenes/GymLongErasureScene.ts), [`GymLongErasureGame.ts`](../../example-games/gym/GymLongErasureGame.ts) | [`GymLongErasureGame.test.ts`](../../tests/gym/GymLongErasureGame.test.ts), [`GymLongErasureScene.browser.test.ts`](../../tests/gym/GymLongErasureScene.browser.test.ts), [`GymLongErasureLayout.test.ts`](../../tests/gym/GymLongErasureLayout.test.ts), [`LongErasureContent.test.ts`](../../tests/gym/LongErasureContent.test.ts) (structure + prohibited-term scan), [`LongErasureProse.test.ts`](../../tests/gym/LongErasureProse.test.ts) (prose contract on real content), [`narration-reveal.test.ts`](../../tests/ui/narration-reveal.test.ts) / [`narration-reveal.browser.test.ts`](../../tests/ui/narration-reveal.browser.test.ts), [`prose-pagination.test.ts`](../../tests/ui/prose-pagination.test.ts), [`resourceHud.test.ts`](../../tests/ui/resourceHud.test.ts) (the HUD the scene adopts), [`scene-exit-presentation.test.ts`](../../tests/ui/scene-exit-presentation.test.ts) / [`scene-exit-presentation.browser.test.ts`](../../tests/ui/scene-exit-presentation.browser.test.ts) (the act-boundary banner the scene adopts), [`GymSceneSmoke.browser.test.ts`](../../tests/gym/GymSceneSmoke.browser.test.ts) |
+| Right-Click Context Menu | `GymContextMenuScene` | `ContextMenuSceneController` (scene-lifecycle owner: `attach`/`show`/`dismiss`/`destroy` + canvas-scoped `suppressCanvasContextMenu`), `ContextMenuView` (DOM overlay at the pointer), `computeContextMenuPosition` (shared tooltip clamp, zero offset), `TooltipManager` (the host tooltip the controller supersedes), `popTextOrIcon` + `COMMON_SFX_KEYS` (animated-and-audible action feedback), SLL `anchorPoint` — the host half of the boundary: content and verbs stay in the scene | [`scenes/GymContextMenuScene.ts`](../../example-games/gym/scenes/GymContextMenuScene.ts) | [`GymContextMenu.browser.test.ts`](../../tests/gym/GymContextMenu.browser.test.ts), [`GymSceneSmoke.browser.test.ts`](../../tests/gym/GymSceneSmoke.browser.test.ts) |
 
 
 The Long Erasure is the full story-line spike: a three-act authored narrative
@@ -123,7 +169,7 @@ All Gym scenes are validated by deterministic headless smoke tests in [`GymHeadl
 
 [`GymSceneSmoke.browser.test.ts`](../../tests/gym/GymSceneSmoke.browser.test.ts) verifies that every Gym scene boots without errors in a headless Chromium environment and renders an active canvas.
 
-[`GymRouterScene.browser.test.ts`](../../tests/gym/GymRouterScene.browser.test.ts) verifies the router scene renders navigation cards and that all scene keys resolve to registered Phaser scenes.
+[`GymRouterScene.browser.test.ts`](../../tests/gym/GymRouterScene.browser.test.ts) verifies the router renders one interactive entry per catalogue row under the scrollable content container, groups entries under data-driven category headings, renders full untruncated titles/descriptions, scrolls with a clamped offset and visible track bar, rasterises an SVG icon per entry, opens a row on a click (including small trackpad/touch drift) while a drag scrolls instead, stays interactive after a round-trip to a demo scene and back, ignores a pointer release that did not begin inside the index, and that all scene keys resolve to registered Phaser scenes.
 
 [`GymSllScene.browser.test.ts`](../../tests/gym/GymSllScene.browser.test.ts) verifies the SLL scene publishes a deterministic scene-ready marker and that anchor-derived UI elements land within expected pixel ranges.
 
@@ -131,10 +177,11 @@ All Gym scenes are validated by deterministic headless smoke tests in [`GymHeadl
 
 1. Create a new scene class in `example-games/gym/scenes/` extending `GymSceneBase`.
 2. Add a scene key constant to `example-games/gym/GymRegistry.ts`.
-3. Add a `GymSceneEntry` to the `GYM_SCENE_CATALOGUE` array in `GymRegistry.ts`.
-4. Export the scene class from `example-games/gym/index.ts`.
-5. Register the scene in `main.ts`.
-6. Add unit tests in `tests/gym/`.
-7. Add a browser smoke test entry in `tests/gym/GymSceneSmoke.browser.test.ts`.
-8. Add a headless deterministic test entry in `tests/gym/GymHeadlessDeterminism.test.ts` (if applicable).
-9. Update this index page.
+3. Add a `GymSceneEntry` to the `GYM_SCENE_CATALOGUE` array in `GymRegistry.ts` with a `category` (one of `GYM_SCENE_CATEGORY_ORDER`) and an `iconKey`.
+4. Add the icon `public/assets/gym-icons/<iconKey>.svg` and credit it in `public/assets/CREDITS.md`.
+5. Export the scene class from `example-games/gym/index.ts`.
+6. Register the scene in `main.ts`.
+7. Add unit tests in `tests/gym/`.
+8. Add a browser smoke test entry in `tests/gym/GymSceneSmoke.browser.test.ts`.
+9. Add a headless deterministic test entry in `tests/gym/GymHeadlessDeterminism.test.ts` (if applicable).
+10. Update this index page (add the scene to its group table above).
