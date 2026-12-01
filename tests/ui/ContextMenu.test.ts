@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   computeContextMenuPosition,
   DEFAULT_CONTEXT_MENU_THEME,
@@ -15,6 +15,7 @@ import {
   TOOLTIP_BOUNDS_MARGIN,
 } from '../../src/ui/Tooltip';
 import { FONT_FAMILY } from '../../src/ui/constants';
+import { DEFAULT_LONG_PRESS_HOLD_MS } from '../../src/ui/LongPressGesture';
 
 /** Shared fixture: an 800 x 600 viewport with a 120 x 80 menu. */
 const VIEWPORT = { viewportWidth: 800, viewportHeight: 600 };
@@ -1538,6 +1539,314 @@ describe('ContextMenuSceneController', () => {
     expect(() => h.controller.destroy()).not.toThrow();
     h.controller.choose(CONTENT.actions[0]);
     expect(h.onAction).not.toHaveBeenCalled();
+  });
+});
+
+// ────────────────────────────────────────────────────────────────
+// Opt-in touch/pen long-press wiring (CG-0MX3V6K420017Z42)
+// ────────────────────────────────────────────────────────────────
+
+/** A pointer event shaped like the fields `createLongPressGesture` reads. */
+function longPressPointer(
+  type: string,
+  init: {
+    pointerType?: string;
+    isPrimary?: boolean;
+    button?: number;
+    screenX?: number;
+    screenY?: number;
+  } = {},
+): any {
+  return {
+    type,
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    screenX: 100,
+    screenY: 100,
+    preventDefault: vi.fn(),
+    ...init,
+  };
+}
+
+/** Listener types registered on the fake canvas, in registration order. */
+function canvasListenerTypes(canvas: any): string[] {
+  return Object.keys(canvas._listeners).filter(
+    (type) => (canvas._listeners[type] ?? []).length > 0,
+  );
+}
+
+/**
+ * The controller's opt-in long-press path.
+ *
+ * The engine owns gesture timing, cancellation, native-menu suppression,
+ * placement and teardown; the host owns resolving the press point to a menu
+ * request (or `null`). The path is **default off**, so a host that never opts in
+ * keeps the existing right-click/pen-only behaviour with no extra listeners.
+ */
+describe('ContextMenuSceneController long-press opt-in', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('opens the parked menu once at the pressed point through the host resolver', () => {
+    const h = makeControllerHarness();
+    h.root().offsetWidth = 120;
+    h.root().offsetHeight = 80;
+    const resolver = vi.fn((screenX: number, screenY: number) => ({
+      ...REQUEST,
+      screenX,
+      screenY,
+    }));
+    h.controller.attachLongPress(h.canvas, resolver);
+
+    const down = longPressPointer('pointerdown', { screenX: 176, screenY: 232 });
+    h.canvas.emit('pointerdown', down);
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+
+    // The host resolved the engine's press point; the engine opened the same
+    // `show()` path (tooltip superseded first, menu painted at the pointer).
+    expect(resolver).toHaveBeenCalledTimes(1);
+    expect(resolver).toHaveBeenCalledWith(176, 232);
+    expect(h.dismissTooltip).toHaveBeenCalledTimes(1);
+    expect(h.controller.isOpen).toBe(true);
+    expect(h.root().style.display).toBe('block');
+    expect(h.root().style.left).toBe('176px');
+    expect(h.root().style.top).toBe('232px');
+    expect(h.detailNode().textContent).toBe('Ace of Spades\nRank 1 · red');
+    // A press must never be swallowed: the host's own press/drag handling is
+    // untouched (the gesture never preventDefaults `pointerdown`).
+    expect(down.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('routes a chosen action against the long-press request, then dismisses', () => {
+    const h = makeControllerHarness();
+    h.controller.attachLongPress(h.canvas, () => REQUEST);
+
+    h.canvas.emit('pointerdown', longPressPointer('pointerdown'));
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+
+    const entry = h.root().children[h.root().children.length - 1].children[0];
+    entry.emit('click', { preventDefault: vi.fn() });
+
+    expect(h.onAction).toHaveBeenCalledTimes(1);
+    expect(h.onAction).toHaveBeenCalledWith(CONTENT.actions[0]);
+    expect(h.controller.isOpen).toBe(false);
+  });
+
+  it('a null resolution opens no menu and dismisses no tooltip', () => {
+    const h = makeControllerHarness();
+    const resolver = vi.fn(() => null);
+    h.controller.attachLongPress(h.canvas, resolver);
+
+    h.canvas.emit('pointerdown', longPressPointer('pointerdown'));
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+
+    expect(resolver).toHaveBeenCalledTimes(1);
+    expect(h.dismissTooltip).not.toHaveBeenCalled();
+    expect(h.controller.isOpen).toBe(false);
+    expect(h.root().style.display ?? '').not.toBe('block');
+
+    // The contact is still consumed, so the platform's native menu stays
+    // cancelled even though the engine chose to open nothing.
+    const nativeMenu = makeContextMenuEvent();
+    h.canvas.emit('contextmenu', nativeMenu);
+    expect(nativeMenu.defaultPrevented).toBe(true);
+  });
+
+  it('honours the holdMs override', () => {
+    const h = makeControllerHarness();
+    const resolver = vi.fn(() => REQUEST);
+    h.controller.attachLongPress(h.canvas, resolver, { holdMs: 120 });
+
+    h.canvas.emit('pointerdown', longPressPointer('pointerdown'));
+    vi.advanceTimersByTime(119);
+    expect(resolver).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(resolver).toHaveBeenCalledTimes(1);
+  });
+
+  it('honours the slopPx override', () => {
+    const h = makeControllerHarness();
+    const resolver = vi.fn(() => REQUEST);
+    h.controller.attachLongPress(h.canvas, resolver, { slopPx: 30 });
+
+    h.canvas.emit(
+      'pointerdown',
+      longPressPointer('pointerdown', { screenX: 100, screenY: 100 }),
+    );
+    // Beyond the 10 px default but inside the 30 px override: still armed.
+    h.canvas.emit(
+      'pointermove',
+      longPressPointer('pointermove', { screenX: 125, screenY: 100 }),
+    );
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+
+    expect(resolver).toHaveBeenCalledTimes(1);
+  });
+
+  it('a mouse press never opens the menu through this path', () => {
+    const h = makeControllerHarness();
+    const resolver = vi.fn(() => REQUEST);
+    h.controller.attachLongPress(h.canvas, resolver);
+
+    h.canvas.emit('pointerdown', longPressPointer('pointerdown', { pointerType: 'mouse' }));
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS * 2);
+
+    expect(resolver).not.toHaveBeenCalled();
+    expect(h.controller.isOpen).toBe(false);
+  });
+
+  it('leaves the pen/mouse secondary-button path exactly as before', () => {
+    const h = makeControllerHarness();
+    const resolver = vi.fn(() => REQUEST);
+    h.controller.attachLongPress(h.canvas, resolver);
+
+    // A secondary-button pen press is not a long press (the gesture arms only a
+    // primary press), so the host's existing right-click/pen seam still owns it.
+    h.canvas.emit(
+      'pointerdown',
+      longPressPointer('pointerdown', { pointerType: 'pen', button: 2 }),
+    );
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS * 2);
+    expect(resolver).not.toHaveBeenCalled();
+
+    // The host's existing path is untouched: `show()` still opens the menu.
+    h.controller.show(REQUEST);
+    expect(h.controller.isOpen).toBe(true);
+  });
+
+  it('is default off: attach(canvas) installs no gesture listeners at all', () => {
+    const h = makeControllerHarness();
+    h.controller.attach(h.canvas);
+
+    // Only the pre-existing native-menu suppression listener exists — no
+    // pointer listeners, exactly as before this feature.
+    expect(canvasListenerTypes(h.canvas)).toEqual(['contextmenu']);
+    expect(h.canvas._listeners['contextmenu']).toHaveLength(1);
+    expect(h.canvas._listeners['pointerdown']).toBeUndefined();
+    expect(h.canvas._listeners['pointermove']).toBeUndefined();
+    expect(h.canvas._listeners['pointerup']).toBeUndefined();
+
+    // A touch press alone can never open anything: there is no recogniser.
+    h.canvas.emit('pointerdown', longPressPointer('pointerdown'));
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS * 2);
+    expect(h.controller.isOpen).toBe(false);
+
+    // Today's right-click/pen path still works unchanged.
+    h.controller.show(REQUEST);
+    expect(h.controller.isOpen).toBe(true);
+  });
+
+  it('a repeated attachLongPress replaces the previous gesture instead of stacking listeners', () => {
+    const h = makeControllerHarness();
+    const resolver = vi.fn(() => REQUEST);
+    const show = vi.spyOn(h.controller, 'show');
+
+    h.controller.attachLongPress(h.canvas, resolver);
+    expect(h.canvas._listeners['pointerdown']).toHaveLength(1);
+
+    h.controller.attachLongPress(h.canvas, resolver);
+    expect(h.canvas._listeners['pointerdown']).toHaveLength(1);
+    expect(h.canvas._listeners['pointermove']).toHaveLength(1);
+
+    h.canvas.emit('pointerdown', longPressPointer('pointerdown'));
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+
+    expect(resolver).toHaveBeenCalledTimes(1);
+    expect(show).toHaveBeenCalledTimes(1);
+  });
+
+  it('a contextmenu dispatched during the hold opens exactly one menu', () => {
+    const h = makeControllerHarness();
+    const resolver = vi.fn(() => REQUEST);
+    const show = vi.spyOn(h.controller, 'show');
+    h.controller.attachLongPress(h.canvas, resolver);
+
+    h.canvas.emit('pointerdown', longPressPointer('pointerdown'));
+
+    // The platform's synthetic menu arrives while the press is armed: the
+    // engine cancels it and no menu is open yet.
+    const nativeMenu = makeContextMenuEvent();
+    h.canvas.emit('contextmenu', nativeMenu);
+    expect(nativeMenu.defaultPrevented).toBe(true);
+    expect(show).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+
+    // One contact, one open — the contextmenu never produced a second one.
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(h.controller.isOpen).toBe(true);
+  });
+
+  it('keeps the platform contextmenu cancelled for the whole consumed contact, then stops on release', () => {
+    const h = makeControllerHarness();
+    const show = vi.spyOn(h.controller, 'show');
+    h.controller.attachLongPress(h.canvas, () => REQUEST);
+
+    h.canvas.emit('pointerdown', longPressPointer('pointerdown'));
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+    expect(show).toHaveBeenCalledTimes(1);
+
+    // The contact is still active after the hold: a late platform
+    // `contextmenu` must not paint a second, native menu over ours.
+    const afterHold = makeContextMenuEvent();
+    h.canvas.emit('contextmenu', afterHold);
+    expect(afterHold.defaultPrevented).toBe(true);
+    expect(show).toHaveBeenCalledTimes(1);
+
+    h.canvas.emit('pointerup', longPressPointer('pointerup'));
+
+    // A later, genuine right-click reaches the browser untouched again.
+    const later = makeContextMenuEvent();
+    h.canvas.emit('contextmenu', later);
+    expect(later.defaultPrevented).toBe(false);
+  });
+
+  it('destroy tears the gesture down: no listeners, no pending timer, no open', () => {
+    const h = makeControllerHarness();
+    const resolver = vi.fn(() => REQUEST);
+    h.controller.attach(h.canvas);
+    h.controller.attachLongPress(h.canvas, resolver);
+
+    h.canvas.emit('pointerdown', longPressPointer('pointerdown'));
+    // Armed: the gesture holds its suppression `contextmenu` listener too.
+    expect(h.canvas._listeners['contextmenu']?.length).toBe(2);
+
+    h.controller.destroy();
+
+    expect(canvasListenerTypes(h.canvas)).toEqual([]);
+
+    // The pending hold was cleared with the gesture: nothing fires afterwards.
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS * 2);
+    expect(resolver).not.toHaveBeenCalled();
+    expect(h.controller.isOpen).toBe(false);
+    expect(h.doc.body.children).toHaveLength(0);
+  });
+
+  it('destroy is idempotent with the gesture wired', () => {
+    const h = makeControllerHarness();
+    h.controller.attachLongPress(h.canvas, () => REQUEST);
+    h.controller.destroy();
+    expect(() => h.controller.destroy()).not.toThrow();
+    expect(canvasListenerTypes(h.canvas)).toEqual([]);
+  });
+
+  it('attachLongPress with no target is a headless no-op that leaves the controller usable', () => {
+    const h = makeControllerHarness();
+    const resolver = vi.fn(() => REQUEST);
+
+    expect(() => h.controller.attachLongPress(null, resolver)).not.toThrow();
+    expect(() => h.controller.attachLongPress(undefined, resolver)).not.toThrow();
+    expect(canvasListenerTypes(h.canvas)).toEqual([]);
+
+    h.controller.show(REQUEST);
+    expect(h.controller.isOpen).toBe(true);
   });
 });
 

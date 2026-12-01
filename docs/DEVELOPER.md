@@ -5521,7 +5521,7 @@ const release = suppressCanvasContextMenu(this.game.canvas);
 
 #### Touch long-press
 
-`createLongPressGesture` (`src/ui/LongPressGesture.ts`, exported from the `@ui` barrel) is the engine's touch/pen long-press recogniser: it observes pointer events on an injected `target` (the game canvas in production), reports a primary touch/pen press held still as **exactly one** `onLongPress({ screenX, screenY, pointerType, originalEvent })` at the press point, and holds a **suppression window** open for the armed period. A mouse pointer never arms. The module owns recognition, its own native-menu/callout suppression and its teardown; it never opens a menu or interprets the gesture — the `ContextMenuSceneController` opt-in (slice 3) hands it a resolver. It never calls `preventDefault` on `pointerdown`, so a host's own press/drag handling is untouched.
+`createLongPressGesture` (`src/ui/LongPressGesture.ts`, exported from the `@ui` barrel) is the engine's touch/pen long-press recogniser: it observes pointer events on an injected `target` (the game canvas in production), reports a primary touch/pen press held still as **exactly one** `onLongPress({ screenX, screenY, pointerType, originalEvent })` at the press point, and holds a **suppression window** open for the armed period. A mouse pointer never arms. The module owns recognition, its own native-menu/callout suppression and its teardown; it never opens a menu or interprets the gesture — the `ContextMenuSceneController` opt-in hands it a resolver (see [Controller opt-in](#controller-opt-in-attachlongpress) below). It never calls `preventDefault` on `pointerdown`, so a host's own press/drag handling is untouched.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -5548,7 +5548,35 @@ const release = suppressCanvasContextMenu(this.game.canvas);
 
 **Suppression and restoration contract.** On arm the gesture adds a `contextmenu` listener to `target` (cancelling the native browser menu, locally implemented so the module never imports `./ContextMenu`) and, when `target.style` exposes `getPropertyValue`/`setProperty`, sets `touch-action: none` and `-webkit-touch-callout: none` (exported as `LONG_PRESS_SUPPRESSION_STYLES`). Nothing is suppressed **before** arming. Each previous style value is captured first and restored verbatim — a property that was unset is removed again — on **cancel, open and `destroy()`**, and the `contextmenu` listener is removed on the same paths, so a `contextmenu` dispatched after any of them reaches the browser untouched. A target with no inline `style`, or with a `style` that lacks those methods, is skipped without throwing. All listeners and style mutations are owned by one teardown path, so `destroy()` is idempotent and leaves no timer, listener or style change behind.
 
-The module imports nothing — no Phaser and no `./ContextMenu`/`./Tooltip` — and is listed in `src/ui/node-safe-modules.ts`. The opt-in `ContextMenuSceneController` wiring snippet lands with slice 3; headless coverage of this contract lives in `tests/ui/LongPressGesture.test.ts`.
+The module imports nothing — no Phaser and no `./ContextMenu`/`./Tooltip` — and is listed in `src/ui/node-safe-modules.ts`. Headless coverage of this contract lives in `tests/ui/LongPressGesture.test.ts`.
+
+##### Controller opt-in (`attachLongPress`)
+
+The long-press path is **opt-in and off by default**. One call on the scene's controller hands the engine the press point and the host a resolver:
+
+```typescript
+this.contextMenu.attachLongPress(
+  this.game.canvas,
+  (screenX, screenY) => {
+    const card = this.cardAt(screenX, screenY);   // host target resolution
+    if (!card) return null;                       // that press point means nothing
+    return {
+      content: { detailLines: [card.name], actions: this.buildCardActions(card) },
+      screenX,
+      screenY,
+      target: card.id,
+    };
+  },
+);
+```
+
+**Resolver contract.** `resolveRequest(screenX, screenY)` receives the press point in screen (viewport) coordinates — the same coordinates the host passes to `show()` for a right-click — and returns a `ContextMenuRequest<TTarget>` or `null`. A non-null result is passed **verbatim** to the existing `show()`, so the tooltip-dismissal-first ordering, the retained event-time request and the `onAction` routing are reused with no second code path. `null` means "that press point means nothing": no menu opens, `dismissTooltip` is **not** called and no request is retained.
+
+**Defaults and overrides.** The third argument is optional: `holdMs` defaults to **500 ms** (`DEFAULT_LONG_PRESS_HOLD_MS`) and `slopPx` to **10 px** (`DEFAULT_LONG_PRESS_SLOP_PX`); both go through the gesture's normalisation, so passing `0`, a negative or a non-finite value keeps the default.
+
+**Ownership.** The host still owns target resolution and menu content. The engine owns the gesture's timing, cancellation (movement beyond `slopPx`, release, `pointercancel`/`pointerleave`, scroll, blur, hidden document), native-menu suppression and placement, and teardown. At most **one menu opens per contact**: the gesture fires once and the controller keeps cancelling the platform's `contextmenu` for the rest of that contact, so a platform that also fires a synthetic `contextmenu` during or after the hold cannot paint a second, native menu over the engine's. The host's existing right-click/pen opening keeps its own pointer path — this opt-in adds a second input route to the same `show()`, not a second menu.
+
+**Lifecycle.** Re-attaching releases the previous gesture first, so a repeated call never stacks listeners. A host that never calls `attachLongPress` sees **no additional listeners** — `attach(canvas)` is unchanged. `destroy()` tears the gesture down (pending timer, listeners and its suppression window) before the view, and a headless host without a canvas target is a no-op. Headless coverage of this path lives in `tests/ui/ContextMenu.test.ts` (`ContextMenuSceneController long-press opt-in`).
 
 ### Resource HUD (`ResourceHud`)
 

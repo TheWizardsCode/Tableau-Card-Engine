@@ -24,10 +24,12 @@
  * choice back, and the scene-lifecycle controller
  * ({@link ContextMenuSceneController}) that owns the view for a scene's
  * lifetime — creating it, installing the canvas-scoped native-menu
- * suppression ({@link suppressCanvasContextMenu}), retaining the event-time
- * request so a chosen action targets the pressed entity, and tearing
- * everything down on scene shutdown. Every layer is host-neutral: a game can
- * use any of them without the module learning game vocabulary.
+ * suppression ({@link suppressCanvasContextMenu}), optionally wiring the
+ * touch/pen long-press opt-in
+ * ({@link ContextMenuSceneController.attachLongPress}), retaining the
+ * event-time request so a chosen action targets the pressed entity, and
+ * tearing everything down on scene shutdown. Every layer is host-neutral: a
+ * game can use any of them without the module learning game vocabulary.
  *
  * **Node safety.** `src/ui/ContextMenu` is deliberately **not** listed in
  * `src/ui/node-safe-modules.ts` (CG-0MVS9HBN3009HIQN): the module's graph
@@ -52,6 +54,7 @@ import {
   TOOLTIP_BOUNDS_MARGIN,
   type TooltipPosition,
 } from './Tooltip';
+import { createLongPressGesture } from './LongPressGesture';
 import { FONT_FAMILY } from './constants';
 
 /**
@@ -925,6 +928,90 @@ export function suppressCanvasContextMenu(
   };
 }
 
+/**
+ * Keep the native context menu cancelled for the rest of an already-consumed
+ * contact.
+ *
+ * {@link createLongPressGesture} owns native-menu suppression only while the
+ * press is **armed**, and restores it the moment the hold opens. A platform that
+ * fires its synthetic `contextmenu` *after* the hold threshold (Android Chrome
+ * does) would therefore paint the browser menu on top of ours. The controller
+ * takes over cancellation for the remainder of that consumed contact and drops
+ * its listeners on the first `pointerup`/`pointercancel`/`pointerleave` (or on
+ * teardown), so a later, genuine right-click is untouched.
+ *
+ * The cancellation is the engine's whole defence against a double open: the
+ * browser never paints its own menu for a contact the engine already handled,
+ * so one contact yields exactly one menu (the engine's).
+ *
+ * @param target The gesture target (the game canvas in production).
+ * @returns An idempotent disposer that removes exactly these listeners.
+ */
+function suppressContextMenuUntilRelease(target: EventTarget): () => void {
+  if (!target || typeof target.addEventListener !== 'function') {
+    return () => {};
+  }
+
+  const onContextMenu = (event: Event): void => {
+    const cancel = (event as { preventDefault?: unknown }).preventDefault;
+    if (typeof cancel === 'function') cancel.call(event);
+  };
+  const onRelease = (): void => release();
+
+  let released = false;
+  const release = (): void => {
+    if (released) return;
+    released = true;
+    target.removeEventListener('contextmenu', onContextMenu);
+    target.removeEventListener('pointerup', onRelease);
+    target.removeEventListener('pointercancel', onRelease);
+    target.removeEventListener('pointerleave', onRelease);
+  };
+
+  target.addEventListener('contextmenu', onContextMenu);
+  target.addEventListener('pointerup', onRelease);
+  target.addEventListener('pointercancel', onRelease);
+  target.addEventListener('pointerleave', onRelease);
+  return release;
+}
+
+/**
+ * Resolve a long-press point to the menu it should open.
+ *
+ * The engine hands the host the **press point** and nothing else: the host
+ * decides which entity (if any) that point means and composes its detail lines
+ * and ordered actions, exactly as it does for a right-click. Returning `null`
+ * means "that press point means nothing": no menu opens, no tooltip is
+ * dismissed and no request is retained.
+ *
+ * @param screenX Press-point X in screen (viewport) coordinates.
+ * @param screenY Press-point Y in screen (viewport) coordinates.
+ */
+export type ContextMenuLongPressResolver<TTarget = undefined> = (
+  screenX: number,
+  screenY: number,
+) => ContextMenuRequest<TTarget> | null;
+
+/**
+ * Timing options for {@link ContextMenuSceneController.attachLongPress}.
+ *
+ * Both values are optional and normalised by the gesture (a non-finite or
+ * non-positive value falls back to the documented default), so an empty object
+ * keeps the current 500 ms hold and 10 px slop.
+ */
+export interface ContextMenuLongPressOptions {
+  /**
+   * Hold duration in ms before the press opens the menu.
+   * Default `DEFAULT_LONG_PRESS_HOLD_MS` (500 ms).
+   */
+  readonly holdMs?: number;
+  /**
+   * Movement tolerance in px that keeps an open press armed.
+   * Default `DEFAULT_LONG_PRESS_SLOP_PX` (10 px).
+   */
+  readonly slopPx?: number;
+}
+
 /** Construction options for {@link ContextMenuSceneController}. */
 export interface ContextMenuSceneControllerOptions {
   /**
@@ -974,6 +1061,13 @@ export interface ContextMenuSceneControllerOptions {
  * drops the retained request, so a stale action can never dispatch after the
  * menu is gone.
  *
+ * The **touch/pen long-press path is opt-in and off by default**: a host that
+ * never calls {@link attachLongPress} keeps the existing right-click/pen-only
+ * behaviour and installs no additional listeners. Calling it hands the engine a
+ * resolver for the press point; the engine still owns gesture timing,
+ * cancellation, suppression, placement and teardown, while the host keeps
+ * target resolution.
+ *
  * `TTarget` is the host's identity for the pressed entity, carried through
  * from {@link ContextMenuRequest}; it defaults to absent.
  */
@@ -985,6 +1079,14 @@ export class ContextMenuSceneController<TTarget = undefined> {
   /** The request the open menu was built from — cleared on every close. */
   private request: ContextMenuRequest<TTarget> | null = null;
   private releaseCanvas: (() => void) | null = null;
+  /** Teardown for the opt-in long-press gesture (null when not opted in). */
+  private releaseLongPress: (() => void) | null = null;
+  /**
+   * Native-menu cancellation for the rest of a contact the long press consumed,
+   * so a platform `contextmenu` fired *after* the hold cannot open a second,
+   * native menu (null between contacts).
+   */
+  private releaseConsumedContact: (() => void) | null = null;
 
   constructor(options: ContextMenuSceneControllerOptions) {
     this.dismissTooltip = options.dismissTooltip;
@@ -1012,6 +1114,75 @@ export class ContextMenuSceneController<TTarget = undefined> {
   attach(canvas: EventTarget | null | undefined): void {
     this.releaseCanvas?.();
     this.releaseCanvas = suppressCanvasContextMenu(canvas);
+  }
+
+  /**
+   * Opt in to opening the menu from a touch/pen long-press.
+   *
+   * The engine observes `target` (the game canvas in production) through
+   * {@link createLongPressGesture} and, when a primary touch/pen press is held
+   * still for `holdMs` (default 500 ms, within a `slopPx` radius, default
+   * 10 px), it calls `resolveRequest(pressX, pressY)`. A non-null result is
+   * passed verbatim to {@link show}, so the event-time request bookkeeping,
+   * dismissal paths and action routing are reused with no second code path. A
+   * `null` result means "that press point means nothing": no menu opens and no
+   * tooltip is dismissed.
+   *
+   * **At most one open per contact.** The gesture fires once and stays consumed
+   * until the pointer is released, and the controller keeps cancelling the
+   * native `contextmenu` for the rest of that contact — so a platform that also
+   * fires a synthetic `contextmenu` during or after the hold cannot paint a
+   * second (browser) menu. The host's right-click/pen opening keeps its own
+   * existing pointer path; this opt-in adds a second input route to the same
+   * `show()`, not a second menu.
+   *
+   * **Default off.** A controller that never calls this method installs no
+   * gesture listeners at all; `attach(canvas)` is unchanged. Re-attaching
+   * releases the previous gesture (and any contact cancellation) first, so
+   * repeated calls never stack listeners. A headless host without a target is a
+   * no-op. {@link destroy} tears the gesture down (timer, listeners and the
+   * suppression window) before the view.
+   */
+  attachLongPress(
+    target: EventTarget | null | undefined,
+    resolveRequest: ContextMenuLongPressResolver<TTarget>,
+    options: ContextMenuLongPressOptions = {},
+  ): void {
+    this.detachLongPress();
+    if (!target || typeof target.addEventListener !== 'function') return;
+
+    const gesture = createLongPressGesture({
+      target,
+      holdMs: options.holdMs,
+      slopPx: options.slopPx,
+      onLongPress: (payload) => {
+        // The contact is consumed from here until the pointer is released: keep
+        // cancelling the platform's synthetic `contextmenu` so it cannot open a
+        // second, native menu over ours (an outright `null` resolution included
+        // — the press still means "no browser menu").
+        this.releaseConsumedContact?.();
+        this.releaseConsumedContact = suppressContextMenuUntilRelease(target);
+
+        const request = resolveRequest(payload.screenX, payload.screenY);
+        if (!request) return;
+        // Reuse the one open path verbatim: dismissal-first, request retained,
+        // view painted. There is no second bookkeeping code path.
+        this.show(request);
+      },
+    });
+
+    this.releaseLongPress = () => gesture.destroy();
+  }
+
+  /**
+   * Release the opt-in gesture and any contact cancellation it left open.
+   * Idempotent; the controller stays usable with `attach`/`show`.
+   */
+  private detachLongPress(): void {
+    this.releaseLongPress?.();
+    this.releaseLongPress = null;
+    this.releaseConsumedContact?.();
+    this.releaseConsumedContact = null;
   }
 
   /**
@@ -1057,12 +1228,16 @@ export class ContextMenuSceneController<TTarget = undefined> {
   }
 
   /**
-   * Remove the canvas listener and the overlay (scene shutdown).
+   * Remove the canvas listener, the opt-in long-press gesture and the overlay
+   * (scene shutdown).
    *
-   * Leaves no node, listener or retained request behind. Idempotent, and not a
-   * dismissal — the tooltip hook is not invoked.
+   * The gesture goes first, so its timer, listeners and suppression window are
+   * torn down before the view; then the canvas suppression and the overlay.
+   * Leaves no node, listener, pending timer or retained request behind.
+   * Idempotent, and not a dismissal — the tooltip hook is not invoked.
    */
   destroy(): void {
+    this.detachLongPress();
     this.request = null;
     this.releaseCanvas?.();
     this.releaseCanvas = null;
