@@ -42,6 +42,15 @@ icon-led directory** rather than a fixed grid:
   (SLL) — no hardcoded page pixel positions.
 - The `[ Menu ]` button, title/subtitle and the **Animate Transitions** toggle
   are preserved; the fade honours the reduced-motion preference.
+- Row activation owns the whole pointer gesture: a row opens only when the
+  press began inside the index's scroll viewport, so the trailing release of
+  the click that opened the index (the Game Selector activates on
+  `pointerdown`) can never activate a row. A few pixels of drift still count
+  as a click (12 px mouse / 18 px touch); a deliberate drag scrolls instead.
+- Every visit starts clean: per-run state (navigation latch, scroll offset,
+  rows, headings, clip, track bar) is reset in `create()`, because Phaser
+  reuses the scene instance across `scene.start` — leaving and returning (e.g.
+  via a demo's `[ Menu ]` button) keeps the index fully interactive.
 
 Groups (catalogue order within each group):
 
@@ -160,7 +169,7 @@ All Gym scenes are validated by deterministic headless smoke tests in [`GymHeadl
 
 [`GymSceneSmoke.browser.test.ts`](../../tests/gym/GymSceneSmoke.browser.test.ts) verifies that every Gym scene boots without errors in a headless Chromium environment and renders an active canvas.
 
-[`GymRouterScene.browser.test.ts`](../../tests/gym/GymRouterScene.browser.test.ts) verifies the router renders one interactive entry per catalogue row under the scrollable content container, groups entries under data-driven category headings, renders full untruncated titles/descriptions, scrolls with a clamped offset and visible track bar, rasterises an SVG icon per entry, and that all scene keys resolve to registered Phaser scenes.
+[`GymRouterScene.browser.test.ts`](../../tests/gym/GymRouterScene.browser.test.ts) verifies the router renders one interactive entry per catalogue row under the scrollable content container, groups entries under data-driven category headings, renders full untruncated titles/descriptions, scrolls with a clamped offset and visible track bar, rasterises an SVG icon per entry, opens a row on a click (including small trackpad/touch drift) while a drag scrolls instead, stays interactive after a round-trip to a demo scene and back, ignores a pointer release that did not begin inside the index, and that all scene keys resolve to registered Phaser scenes.
 
 [`GymSllScene.browser.test.ts`](../../tests/gym/GymSllScene.browser.test.ts) verifies the SLL scene publishes a deterministic scene-ready marker and that anchor-derived UI elements land within expected pixel ranges.
 

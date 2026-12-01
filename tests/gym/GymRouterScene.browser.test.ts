@@ -13,6 +13,10 @@
  *  - A click (including small trackpad/touch drift) opens the selected scene,
  *    while a deliberate drag scrolls instead
  *  - Every entry renders an SVG icon rasterised through the shared pipeline
+ *  - The index stays interactive after a full round-trip to a demo scene and
+ *    back (per-run state is reset on re-entry)
+ *  - A pointer release that did not begin inside the index never activates an
+ *    entry (no phantom click from the menu that opened the index)
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import Phaser from 'phaser';
@@ -427,6 +431,74 @@ describe('GymRouterScene browser', () => {
     await nextFrames(2);
 
     expect(scene.getScrollOffset()).toBeGreaterThan(0);
+    expect(booted.scene.isActive(GYM_ROUTER_KEY)).toBe(true);
+    expect(booted.scene.isActive(GYM_DECK_RNG_KEY)).toBe(false);
+  });
+
+  it('stays interactive after returning from a demo scene and back', async () => {
+    const { game: booted, scene } = await bootRouterWithTarget();
+    game = booted;
+
+    // First visit: open the first row's demo.
+    pressAndRelease(scene, 0);
+    await waitForScene(booted, GYM_DECK_RNG_KEY);
+    expect(booted.scene.isActive(GYM_DECK_RNG_KEY)).toBe(true);
+
+    // Return to the index exactly the way a demo's [ Menu ] path does.
+    booted.scene.start(GYM_ROUTER_KEY);
+    await waitForScene(booted, GYM_ROUTER_KEY);
+    expect(booted.scene.isActive(GYM_ROUTER_KEY)).toBe(true);
+
+    const reopened = booted.scene.getScene(GYM_ROUTER_KEY) as GymRouterScene;
+    // Phaser reuses the scene instance: per-run state must be rebuilt, not
+    // accumulated, or every later visit renders duplicates and goes inert.
+    expect(reopened.rows.length).toBe(GYM_SCENE_CATALOGUE.length);
+    expect(reopened.getScrollOffset()).toBe(0);
+
+    // Second visit: selecting a row must still navigate.
+    pressAndRelease(reopened, 1);
+    await waitForScene(booted, GYM_DECK_RNG_KEY);
+    expect(booted.scene.isActive(GYM_DECK_RNG_KEY)).toBe(true);
+    expect(booted.scene.isActive(GYM_ROUTER_KEY)).toBe(false);
+  });
+
+  it('ignores a pointer release that did not begin inside the index', async () => {
+    const { game: booted, scene } = await bootRouterWithTarget();
+    game = booted;
+
+    // Entering the index from the Game Selector: the selector activates on
+    // pointerdown, so the trailing release of that click lands on the freshly
+    // created index. No press began here, so nothing may activate.
+    const bounds = scene.rows[0].zone.getBounds();
+    const release = fakePointer(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, undefined, {
+      isDown: false,
+    });
+    scene.rows[0].zone.emit('pointerup');
+    scene.input.emit('pointerup', release);
+    await nextFrames(2);
+
+    expect(booted.scene.isActive(GYM_ROUTER_KEY)).toBe(true);
+    expect(booted.scene.isActive(GYM_DECK_RNG_KEY)).toBe(false);
+  });
+
+  it('ignores a release over a row when the press began outside the scroll area', async () => {
+    const { game: booted, scene } = await bootRouterWithTarget();
+    game = booted;
+
+    const viewport = scene.getScrollViewport();
+    const bounds = scene.rows[0].zone.getBounds();
+    // Press on the title chrome (outside the scroll viewport), release on a row.
+    const press = fakePointer(viewport.x + viewport.width / 2, Math.max(0, viewport.y - 20));
+    scene.input.emit('pointerdown', press);
+    scene.rows[0].zone.emit('pointerup');
+    scene.input.emit(
+      'pointerup',
+      fakePointer(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, undefined, {
+        isDown: false,
+      }),
+    );
+    await nextFrames(2);
+
     expect(booted.scene.isActive(GYM_ROUTER_KEY)).toBe(true);
     expect(booted.scene.isActive(GYM_DECK_RNG_KEY)).toBe(false);
   });

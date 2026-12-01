@@ -17,7 +17,12 @@
  * `GeometryMask` / WebGL Mask filter — never a bare `setMask`). A visible
  * track bar shows the scroll position. A press that drifts only a few pixels
  * (trackpad jitter, touch-tap drift) is still treated as a click; only a
- * deliberate drag past the tolerance scrolls. The "Animate Transitions"
+ * deliberate drag past the tolerance scrolls. Row activation also requires
+ * that the press began inside this index run (`pressOwned`), so the trailing
+ * release of the menu click that opened the index can never activate a row,
+ * and every per-run field is reset in `create()` because Phaser reuses the
+ * scene instance across `scene.start` (a stale navigation latch would leave
+ * later visits inert). The "Animate Transitions"
  * toggle controls whether navigation uses an animated fade; that fade and all
  * other programmatic motion honour the reduced-motion preference (dragging and
  * wheel scrolling are direct manipulation of user input, not animation).
@@ -234,12 +239,26 @@ export class GymRouterScene extends Phaser.Scene {
   private pointerStartScroll = 0;
   private dragging = false;
   private justDragged = false;
+  /**
+   * True only while the current press began inside this index run's scroll
+   * viewport. Phaser reuses the scene instance across `scene.start`, and the
+   * press that opened the index (e.g. the Game Selector's `pointerdown`) is
+   * never seen here — so a release with no owned press must not activate a
+   * row.
+   */
+  private pressOwned = false;
 
   constructor() {
     super({ key: GYM_ROUTER_KEY });
   }
 
   create(): void {
+    // Phaser reuses the scene instance across `scene.start`, so every per-run
+    // field is reset here. Without this the one-way navigation latch in
+    // `openEntry` would leave every later visit inert and the row/heading
+    // arrays would accumulate duplicated objects.
+    this.resetRunState();
+
     this.cameras.main.setBackgroundColor('#1a2a1a');
     this.reducedMotion = readReducedMotion();
 
@@ -253,6 +272,31 @@ export class GymRouterScene extends Phaser.Scene {
     this.buildDirectory(viewport);
     this.setupScrolling();
     this.registerScrollInput();
+  }
+
+  /**
+   * Reset every per-run field so a fresh visit starts clean and interactive.
+   * Called at the top of `create()`, before any object is rebuilt.
+   */
+  private resetRunState(): void {
+    this.rows.length = 0;
+    this.groupHeadings.length = 0;
+    this.groups = [];
+    this.iconLoads = [];
+    this.iconsReady = Promise.resolve();
+    this.scrollViewport = { x: 0, y: 0, width: 0, height: 0 };
+    this.contentHeight = 0;
+    this.scrollOffset = 0;
+    this.maxScroll = 0;
+    this.scrollClip = null;
+    this.trackBar = null;
+    this.trackHeight = TRACK_MIN_HEIGHT;
+    this.opening = false;
+    this.pointerStartY = null;
+    this.pointerStartScroll = 0;
+    this.dragging = false;
+    this.justDragged = false;
+    this.pressOwned = false;
   }
 
   // ── Chrome ────────────────────────────────────────────────
@@ -461,8 +505,9 @@ export class GymRouterScene extends Phaser.Scene {
       open.setColor(OPEN_COLOR);
     });
     zone.on('pointerup', () => {
-      // A scroll drag must never open a scene.
-      if (this.dragging || this.justDragged) return;
+      // Only a release whose press began inside this index run may activate a
+      // row, and a scroll drag must never open a scene.
+      if (!this.pressOwned || this.dragging || this.justDragged) return;
       this.openEntry(entry);
     });
 
@@ -540,7 +585,8 @@ export class GymRouterScene extends Phaser.Scene {
     iconX: number,
     iconY: number,
   ): void {
-    if (row.iconLoaded || !this.sys.isActive() || !this.textures.exists(textureKey)) return;
+    if (row.iconLoaded || !this.sys.isActive() || !row.container.active) return;
+    if (!this.textures.exists(textureKey)) return;
     row.iconImage = this.add
       .image(iconX, iconY, textureKey)
       .setDisplaySize(ICON_SIZE, ICON_SIZE);
@@ -634,7 +680,11 @@ export class GymRouterScene extends Phaser.Scene {
 
   private readonly handlePointerDown = (pointer: Phaser.Input.Pointer): void => {
     this.justDragged = false;
-    if (!this.isInsideScrollViewport(pointer)) return;
+    // Own the whole gesture: a press outside the scroll viewport (or no press
+    // at all, e.g. the release of the click that opened the index) never
+    // activates a row.
+    this.pressOwned = this.isInsideScrollViewport(pointer);
+    if (!this.pressOwned) return;
     this.pointerStartY = pointer.y;
     this.pointerStartScroll = this.scrollOffset;
     this.dragging = false;
@@ -662,6 +712,7 @@ export class GymRouterScene extends Phaser.Scene {
     this.justDragged = this.dragging;
     this.dragging = false;
     this.pointerStartY = null;
+    this.pressOwned = false;
   };
 
   private isInsideScrollViewport(pointer: Phaser.Input.Pointer): boolean {
