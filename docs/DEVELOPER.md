@@ -5518,6 +5518,20 @@ const release = suppressCanvasContextMenu(this.game.canvas);
 
 **Headless testability.** The whole lifecycle is unit-testable in a plain Node environment — no Phaser scene required. The view and controller accept injected `document`/`window` (defaulting to `globalThis`) and degrade to a total no-op when no document exists, exactly like the `TooltipManager` spec. Because the module's graph reaches `./Tooltip`'s Phaser value import, Node specs import the deep path `src/ui/ContextMenu` (the `@ui` barrel itself is Phaser-bearing) — the same precedent `tests/ui/TooltipManager.test.ts` sets for `src/ui/Tooltip`. See `tests/ui/ContextMenu.test.ts` and the Gym's `GymContextMenuScene` (with its browser spec `tests/gym/GymContextMenu.browser.test.ts`) for complete examples of the boundary in use.
 
+#### Touch long-press
+
+`createLongPressGesture` (`src/ui/LongPressGesture.ts`, exported from the `@ui` barrel) is the engine's touch/pen long-press recogniser: it observes pointer events on an injected `target` (the game canvas in production) and reports a primary touch/pen press held still as **exactly one** `onLongPress({ screenX, screenY, pointerType, originalEvent })` at the press point. A mouse pointer never arms. The module owns **recognition only** — it installs no `preventDefault` and no native-menu/callout suppression; the controller wiring arrives in a later slice.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `target`, `onLongPress` | required | The observed `EventTarget` and the single-fire callback |
+| `holdMs` | `DEFAULT_LONG_PRESS_HOLD_MS` = **500 ms** | Hold duration before the gesture opens |
+| `slopPx` | `DEFAULT_LONG_PRESS_SLOP_PX` = **10 px** | Movement tolerance that keeps an open press alive |
+| `document` / `window` | `globalThis` | Scroll-cancellation sources; `null` skips them |
+| `setTimeout` / `clearTimeout` | `globalThis` | Timer seam so fake timers drive a plain Node spec |
+
+`holdMs`/`slopPx` are normalised (a non-finite or non-positive value falls back to the documented default). The handle offers `isArmed()`, `cancel()` and an idempotent `destroy()` that clears the pending timer and removes every listener. The module imports nothing — no Phaser and no `./ContextMenu`/`./Tooltip` — and is listed in `src/ui/node-safe-modules.ts`. The complete cancellation list and the opt-in `ContextMenuSceneController` wiring snippet land with slices 2 and 3.
+
 ### Resource HUD (`ResourceHud`)
 
 `ResourceHud` (`src/ui/ResourceHud.ts`, exported from the `@ui` barrel) renders a

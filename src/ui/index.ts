@@ -69,6 +69,18 @@ export type { ContainerClip, ClipRect, ClipRenderer } from './ContainerClip';
 export { createCardHighlight } from './cardHighlight';
 export type { CardHighlight, CardHighlightOptions } from './cardHighlight';
 
+// Touch/pen long-press recognition (Phaser-free, injected pointer/timer seams)
+export {
+  createLongPressGesture,
+  DEFAULT_LONG_PRESS_HOLD_MS,
+  DEFAULT_LONG_PRESS_SLOP_PX,
+} from './LongPressGesture';
+export type {
+  LongPressGesture,
+  LongPressGestureOptions,
+  LongPressGesturePayload,
+} from './LongPressGesture';
+
 // Reusable drag-and-drop lifecycle module
 // (extracted from Beleaguered Castle; consumed by Main Street drag-to-buy)
 export {

@@ -33,6 +33,8 @@ export const uiNodeSafeModules = [
   'shakeIllegalMove',
   // Reusable drag-and-drop lifecycle manager; injected scene hooks, no Phaser values.
   'dragDrop',
+  // Touch/pen long-press recognition; injected pointer/timer seams, no imports.
+  'LongPressGesture',
   // Screen Layout Language core geometry/resolution engine; pure math + types.
   'screen-layout',
   // SLL composition helpers that layer parsed layouts; pure data transforms.
