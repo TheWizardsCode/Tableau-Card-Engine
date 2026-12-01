@@ -74,6 +74,7 @@ export {
   createLongPressGesture,
   DEFAULT_LONG_PRESS_HOLD_MS,
   DEFAULT_LONG_PRESS_SLOP_PX,
+  LONG_PRESS_SUPPRESSION_STYLES,
 } from './LongPressGesture';
 export type {
   LongPressGesture,

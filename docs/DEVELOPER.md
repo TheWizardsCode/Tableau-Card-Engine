@@ -5440,6 +5440,7 @@ The shared right-click context menu (`src/ui/ContextMenu.ts`) paints a themed DO
 | Placing the menu **at the pointer**, flipped and clamped into the viewport (the tooltip's position maths, zero offset — the menu opens at the cursor, unlike a hover tooltip's 10 px gap) | What an action does when chosen — the engine never resolves or executes an action |
 | Focus, keyboard and dismissal: focus moves into the menu on open; Arrow/Home/End/type-ahead navigate; Escape (consumed, so a global Escape toggle cannot fire on top), an outside left/right click, window blur, a hidden document, and an explicit `dismiss()`; focus returns to the invoker on every close | Detail-line composition — what the lines say about the target |
 | Native `contextmenu` suppression: **scoped to the canvas element only** (`suppressCanvasContextMenu`), plus the overlay's own root listener so a native right-click hitting the open menu cancels the browser menu (the browser fires `contextmenu` after `pointerdown`, hit-testing the freshly painted overlay) | Target resolution — the host's identity for what was pressed (a card, a slot), carried on the request |
+| Native-menu and callout suppression for a **touch/pen long-press**: while a press is armed, `createLongPressGesture` installs a scoped `contextmenu` cancellation on the gesture target and applies the callout styles (`touch-action: none`, `-webkit-touch-callout: none`) when that target exposes an inline `style` — restoring every captured value verbatim on cancel, on open and on teardown | Which target a held touch means — the engine reports the press point, `resolveRequest` decides (see [Touch long-press](#touch-long-press)) |
 | Retaining the event-time request so a chosen action targets the pressed entity, and dropping it on every close | Dispatch data — recovered by keying off the `id` the host supplied (its own subtype may carry richer fields) |
 | Teardown on scene shutdown (`destroy()` leaves no node, listener or retained request behind) | |
 
@@ -5520,17 +5521,34 @@ const release = suppressCanvasContextMenu(this.game.canvas);
 
 #### Touch long-press
 
-`createLongPressGesture` (`src/ui/LongPressGesture.ts`, exported from the `@ui` barrel) is the engine's touch/pen long-press recogniser: it observes pointer events on an injected `target` (the game canvas in production) and reports a primary touch/pen press held still as **exactly one** `onLongPress({ screenX, screenY, pointerType, originalEvent })` at the press point. A mouse pointer never arms. The module owns **recognition only** — it installs no `preventDefault` and no native-menu/callout suppression; the controller wiring arrives in a later slice.
+`createLongPressGesture` (`src/ui/LongPressGesture.ts`, exported from the `@ui` barrel) is the engine's touch/pen long-press recogniser: it observes pointer events on an injected `target` (the game canvas in production), reports a primary touch/pen press held still as **exactly one** `onLongPress({ screenX, screenY, pointerType, originalEvent })` at the press point, and holds a **suppression window** open for the armed period. A mouse pointer never arms. The module owns recognition, its own native-menu/callout suppression and its teardown; it never opens a menu or interprets the gesture — the `ContextMenuSceneController` opt-in (slice 3) hands it a resolver. It never calls `preventDefault` on `pointerdown`, so a host's own press/drag handling is untouched.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `target`, `onLongPress` | required | The observed `EventTarget` and the single-fire callback |
 | `holdMs` | `DEFAULT_LONG_PRESS_HOLD_MS` = **500 ms** | Hold duration before the gesture opens |
 | `slopPx` | `DEFAULT_LONG_PRESS_SLOP_PX` = **10 px** | Movement tolerance that keeps an open press alive |
-| `document` / `window` | `globalThis` | Scroll-cancellation sources; `null` skips them |
+| `document` / `window` | `globalThis` | Scroll, blur and hidden-document cancellation sources; `null` skips them |
 | `setTimeout` / `clearTimeout` | `globalThis` | Timer seam so fake timers drive a plain Node spec |
 
-`holdMs`/`slopPx` are normalised (a non-finite or non-positive value falls back to the documented default). The handle offers `isArmed()`, `cancel()` and an idempotent `destroy()` that clears the pending timer and removes every listener. The module imports nothing — no Phaser and no `./ContextMenu`/`./Tooltip` — and is listed in `src/ui/node-safe-modules.ts`. The complete cancellation list and the opt-in `ContextMenuSceneController` wiring snippet land with slices 2 and 3.
+`holdMs`/`slopPx` are normalised (a non-finite or non-positive value falls back to the documented default). The handle offers `isArmed()`, `cancel()` and an idempotent `destroy()` that cancels the pending open, restores the suppression state and removes every listener.
+
+**Cancellation list.** A pending open is cancelled — no callback, no suppression window — by **every** one of:
+
+| Cancellation | Source |
+|---|---|
+| Movement beyond `slopPx` from the press point | `pointermove` on the target |
+| Release before the threshold | `pointerup` on the target |
+| The browser taking the pointer away | `pointercancel` / `pointerleave` on the target |
+| Any document or window scroll (capture, so element scrolls are seen) | `scroll` |
+| The window losing focus | `blur` |
+| The document becoming hidden | `visibilitychange` where `visibilityState === 'hidden'` — becoming visible again never fires the press |
+| An explicit `cancel()` (and `destroy()`) | API |
+| A **second contact** (multi-touch) | Ignored, not a cancellation: a further primary touch/pen `pointerdown` while a press is in progress neither re-arms nor re-points the pending open; the same contact stays consumed until it is released. After the release, the gesture is cleanly re-armable. |
+
+**Suppression and restoration contract.** On arm the gesture adds a `contextmenu` listener to `target` (cancelling the native browser menu, locally implemented so the module never imports `./ContextMenu`) and, when `target.style` exposes `getPropertyValue`/`setProperty`, sets `touch-action: none` and `-webkit-touch-callout: none` (exported as `LONG_PRESS_SUPPRESSION_STYLES`). Nothing is suppressed **before** arming. Each previous style value is captured first and restored verbatim — a property that was unset is removed again — on **cancel, open and `destroy()`**, and the `contextmenu` listener is removed on the same paths, so a `contextmenu` dispatched after any of them reaches the browser untouched. A target with no inline `style`, or with a `style` that lacks those methods, is skipped without throwing. All listeners and style mutations are owned by one teardown path, so `destroy()` is idempotent and leaves no timer, listener or style change behind.
+
+The module imports nothing — no Phaser and no `./ContextMenu`/`./Tooltip` — and is listed in `src/ui/node-safe-modules.ts`. The opt-in `ContextMenuSceneController` wiring snippet lands with slice 3; headless coverage of this contract lives in `tests/ui/LongPressGesture.test.ts`.
 
 ### Resource HUD (`ResourceHud`)
 

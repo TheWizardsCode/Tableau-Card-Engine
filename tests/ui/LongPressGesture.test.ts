@@ -1,6 +1,10 @@
 /**
- * Headless spec for the touch/pen long-press recogniser
- * (CG-0MX3V6A9C0064D45).
+ * Headless spec for the touch/pen long-press recogniser.
+ *
+ * Slice 1 (CG-0MX3V6A9C0064D45) covers arm/fire/cancel; slice 2
+ * (CG-0MX3V6G8N007IER1) adds native-menu suppression, callout-style
+ * suppression with exact restoration, blur/hidden-document cancellation and
+ * multi-touch rejection.
  *
  * No Phaser and no real DOM: a minimal fake `EventTarget` stands in for the
  * canvas/document/window and `vi.useFakeTimers()` drives the hold, following
@@ -12,6 +16,7 @@ import {
   createLongPressGesture,
   DEFAULT_LONG_PRESS_HOLD_MS,
   DEFAULT_LONG_PRESS_SLOP_PX,
+  LONG_PRESS_SUPPRESSION_STYLES,
   type LongPressGestureOptions,
   type LongPressGesturePayload,
 } from '../../src/ui/LongPressGesture';
@@ -21,10 +26,33 @@ interface StoredListener {
   readonly capture: boolean;
 }
 
+/** A minimal fake inline `style` that records every mutation. */
+function createFakeStyle(initial: Record<string, string> = {}) {
+  const values = new Map<string, string>(Object.entries(initial));
+  return {
+    getPropertyValue: vi.fn((property: string) => values.get(property) ?? ''),
+    setProperty: vi.fn((property: string, value: string) => {
+      values.set(property, value);
+    }),
+    removeProperty: vi.fn((property: string) => {
+      const previous = values.get(property) ?? '';
+      values.delete(property);
+      return previous;
+    }),
+    /** Current readable value (what a host would observe after the gesture). */
+    read(property: string): string {
+      return values.get(property) ?? '';
+    },
+  };
+}
+
+type FakeStyle = ReturnType<typeof createFakeStyle>;
+
 /** A minimal fake `EventTarget` that records and can tear down its listeners. */
-function createFakeTarget() {
+function createFakeTarget(style?: FakeStyle) {
   const listeners = new Map<string, StoredListener[]>();
   const target = {
+    style,
     addEventListener(
       type: string,
       handler: EventListener,
@@ -43,13 +71,13 @@ function createFakeTarget() {
     ): void {
       const capture =
         typeof options === 'boolean' ? options : Boolean(options?.capture);
-      listeners.set(
-        type,
-        (listeners.get(type) ?? []).filter(
-          (listener) =>
-            listener.handler !== handler || listener.capture !== capture,
-        ),
+      const remaining = (listeners.get(type) ?? []).filter(
+        (listener) => listener.handler !== handler || listener.capture !== capture,
       );
+      // Drop the key entirely when its last listener goes, so
+      // `listenerTypes()` reports what is actually registered.
+      if (remaining.length === 0) listeners.delete(type);
+      else listeners.set(type, remaining);
     },
     /** Dispatch `type` to every registered handler (no bubbling needed). */
     emit(type: string, event: unknown): void {
@@ -97,8 +125,11 @@ interface Harness {
   readonly gesture: ReturnType<typeof createLongPressGesture>;
 }
 
-function setup(overrides: Partial<LongPressGestureOptions> = {}): Harness {
-  const target = createFakeTarget();
+function setup(
+  overrides: Partial<LongPressGestureOptions> = {},
+  harnessOptions: { style?: FakeStyle } = {},
+): Harness {
+  const target = createFakeTarget(harnessOptions.style);
   const documentTarget = createFakeTarget();
   const windowTarget = createFakeTarget();
   const onLongPress = vi.fn<(p: LongPressGesturePayload) => void>();
@@ -250,6 +281,46 @@ describe('cancellation', () => {
     expect(onLongPress).not.toHaveBeenCalled();
   });
 
+  it('cancels on a hidden document but not when it becomes visible', () => {
+    const { target, documentTarget, onLongPress, gesture } = setup();
+    (documentTarget as unknown as { visibilityState?: string }).visibilityState = 'visible';
+    target.emit('pointerdown', pointerEvent('pointerdown'));
+
+    documentTarget.emit('visibilitychange', { type: 'visibilitychange' });
+    expect(gesture.isArmed()).toBe(true);
+
+    (documentTarget as unknown as { visibilityState?: string }).visibilityState = 'hidden';
+    documentTarget.emit('visibilitychange', { type: 'visibilitychange' });
+    expect(gesture.isArmed()).toBe(false);
+
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS * 2);
+    expect(onLongPress).not.toHaveBeenCalled();
+  });
+
+  it('cancels on a window blur', () => {
+    const { target, windowTarget, onLongPress, gesture } = setup();
+    target.emit('pointerdown', pointerEvent('pointerdown'));
+    windowTarget.emit('blur', { type: 'blur' });
+
+    expect(gesture.isArmed()).toBe(false);
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS * 2);
+    expect(onLongPress).not.toHaveBeenCalled();
+  });
+
+  it('is re-armable after a cancellation', () => {
+    const { target, documentTarget, onLongPress } = setup();
+    (documentTarget as unknown as { visibilityState?: string }).visibilityState = 'hidden';
+    target.emit('pointerdown', pointerEvent('pointerdown'));
+    documentTarget.emit('visibilitychange', { type: 'visibilitychange' });
+
+    (documentTarget as unknown as { visibilityState?: string }).visibilityState = 'visible';
+    target.emit('pointerdown', pointerEvent('pointerdown', { screenX: 30, screenY: 60 }));
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+
+    expect(onLongPress).toHaveBeenCalledTimes(1);
+    expect(onLongPress.mock.calls[0][0]).toMatchObject({ screenX: 30, screenY: 60 });
+  });
+
   it('cancels on an explicit cancel() without firing', () => {
     const { target, onLongPress, gesture } = setup();
     target.emit('pointerdown', pointerEvent('pointerdown'));
@@ -260,17 +331,49 @@ describe('cancellation', () => {
     expect(onLongPress).not.toHaveBeenCalled();
   });
 
-  it('treats a second touch press as a fresh open (the first never fires twice)', () => {
-    const { target, onLongPress } = setup();
+  it('ignores a second contact during the hold (neither re-arms nor doubles the open)', () => {
+    const { target, onLongPress, gesture } = setup();
     target.emit('pointerdown', pointerEvent('pointerdown', { screenX: 10, screenY: 10 }));
-    vi.advanceTimersByTime(400);
-    target.emit('pointerdown', pointerEvent('pointerdown', { screenX: 20, screenY: 20 }));
+    vi.advanceTimersByTime(250);
 
-    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS - 1);
+    // A second finger lands mid-hold: it must not re-point or re-time the open.
+    target.emit(
+      'pointerdown',
+      pointerEvent('pointerdown', { isPrimary: false, screenX: 300, screenY: 300 }),
+    );
+    expect(gesture.isArmed()).toBe(true);
+
+    vi.advanceTimersByTime(249);
     expect(onLongPress).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(onLongPress).toHaveBeenCalledTimes(1);
-    expect(onLongPress.mock.calls[0][0]).toMatchObject({ screenX: 20, screenY: 20 });
+    expect(onLongPress.mock.calls[0][0]).toMatchObject({ screenX: 10, screenY: 10 });
+
+    // Long after the open, the ignored contact still cannot produce a second one.
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS * 4);
+    expect(onLongPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('is re-armable after release, opening once more at the new point', () => {
+    const { target, onLongPress } = setup();
+    target.emit('pointerdown', pointerEvent('pointerdown', { screenX: 10, screenY: 10 }));
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+    expect(onLongPress).toHaveBeenCalledTimes(1);
+
+    // A contact that opened keeps further contacts ignored until it is released.
+    target.emit(
+      'pointerdown',
+      pointerEvent('pointerdown', { isPrimary: false, screenX: 40, screenY: 50 }),
+    );
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS * 2);
+    expect(onLongPress).toHaveBeenCalledTimes(1);
+
+    target.emit('pointerup', pointerEvent('pointerup'));
+    target.emit('pointerdown', pointerEvent('pointerdown', { screenX: 40, screenY: 50 }));
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+
+    expect(onLongPress).toHaveBeenCalledTimes(2);
+    expect(onLongPress.mock.calls[1][0]).toMatchObject({ screenX: 40, screenY: 50 });
   });
 });
 
@@ -365,6 +468,147 @@ describe('injected seams', () => {
   });
 });
 
+describe('native context menu suppression', () => {
+  it('prevents the native menu on the target while the press is armed', () => {
+    const { target } = setup();
+    target.emit('pointerdown', pointerEvent('pointerdown'));
+
+    const nativeMenu = pointerEvent('contextmenu');
+    target.emit('contextmenu', nativeMenu);
+    expect(nativeMenu.preventDefault).toHaveBeenCalledTimes(1);
+  });
+
+  it('installs no target listener and prevents nothing before arming', () => {
+    const { target } = setup();
+    expect(target.listenerTypes()).not.toContain('contextmenu');
+
+    const nativeMenu = pointerEvent('contextmenu');
+    target.emit('contextmenu', nativeMenu);
+    expect(nativeMenu.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an explicit cancel', (h: Harness) => h.gesture.cancel()],
+    ['release before the threshold', (h: Harness) => h.target.emit('pointerup', { type: 'pointerup' })],
+    [
+      'movement beyond the slop radius',
+      (h: Harness) =>
+        h.target.emit(
+          'pointermove',
+          pointerEvent('pointermove', { screenX: 120, screenY: 400 }),
+        ),
+    ],
+    ['a window blur', (h: Harness) => h.windowTarget.emit('blur', { type: 'blur' })],
+    ['a scroll', (h: Harness) => h.windowTarget.emit('scroll', { type: 'scroll' })],
+  ])('removes the suppression after %s', (_label, cancelPress) => {
+    const harness = setup();
+    harness.target.emit('pointerdown', pointerEvent('pointerdown'));
+    cancelPress(harness);
+
+    expect(harness.target.listenerTypes()).not.toContain('contextmenu');
+    const nativeMenu = pointerEvent('contextmenu');
+    harness.target.emit('contextmenu', nativeMenu);
+    expect(nativeMenu.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('removes the suppression once the press opens', () => {
+    const { target, onLongPress } = setup();
+    target.emit('pointerdown', pointerEvent('pointerdown'));
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+    expect(onLongPress).toHaveBeenCalledTimes(1);
+
+    expect(target.listenerTypes()).not.toContain('contextmenu');
+    const nativeMenu = pointerEvent('contextmenu');
+    target.emit('contextmenu', nativeMenu);
+    expect(nativeMenu.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('removes the suppression on destroy()', () => {
+    const { target, gesture } = setup();
+    target.emit('pointerdown', pointerEvent('pointerdown'));
+    gesture.destroy();
+
+    const nativeMenu = pointerEvent('contextmenu');
+    target.emit('contextmenu', nativeMenu);
+    expect(nativeMenu.preventDefault).not.toHaveBeenCalled();
+  });
+});
+
+describe('callout/touch-action style suppression', () => {
+  it('ships the documented suppression properties', () => {
+    expect(LONG_PRESS_SUPPRESSION_STYLES).toEqual([
+      'touch-action',
+      '-webkit-touch-callout',
+    ]);
+  });
+
+  it('applies both styles on arm and restores each previous value on cancel', () => {
+    const style = createFakeStyle({
+      'touch-action': 'pan-y',
+      '-webkit-touch-callout': 'default',
+    });
+    const { target, gesture } = setup({}, { style });
+
+    target.emit('pointerdown', pointerEvent('pointerdown'));
+    expect(style.read('touch-action')).toBe('none');
+    expect(style.read('-webkit-touch-callout')).toBe('none');
+
+    gesture.cancel();
+    expect(style.read('touch-action')).toBe('pan-y');
+    expect(style.read('-webkit-touch-callout')).toBe('default');
+  });
+
+  it('restores the styles once the press opens', () => {
+    const style = createFakeStyle({ 'touch-action': 'manipulation' });
+    const { target, onLongPress } = setup({}, { style });
+
+    target.emit('pointerdown', pointerEvent('pointerdown'));
+    expect(style.read('touch-action')).toBe('none');
+
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+    expect(onLongPress).toHaveBeenCalledTimes(1);
+    expect(style.read('touch-action')).toBe('manipulation');
+  });
+
+  it('restores the styles on destroy() while armed', () => {
+    const style = createFakeStyle({ 'touch-action': 'auto' });
+    const { target, gesture } = setup({}, { style });
+
+    target.emit('pointerdown', pointerEvent('pointerdown'));
+    gesture.destroy();
+    expect(style.read('touch-action')).toBe('auto');
+    expect(style.read('-webkit-touch-callout')).toBe('');
+  });
+
+  it('removes previously-unset properties rather than leaving an empty value', () => {
+    const style = createFakeStyle();
+    const { target, gesture } = setup({}, { style });
+
+    target.emit('pointerdown', pointerEvent('pointerdown'));
+    gesture.cancel();
+
+    expect(style.removeProperty).toHaveBeenCalledWith('touch-action');
+    expect(style.removeProperty).toHaveBeenCalledWith('-webkit-touch-callout');
+    expect(style.read('touch-action')).toBe('');
+    expect(style.read('-webkit-touch-callout')).toBe('');
+  });
+
+  it('works when the target exposes no style at all (no throw, still fires)', () => {
+    const { target, onLongPress } = setup();
+    expect(() => target.emit('pointerdown', pointerEvent('pointerdown'))).not.toThrow();
+    vi.advanceTimersByTime(DEFAULT_LONG_PRESS_HOLD_MS);
+    expect(onLongPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('works when the target style lacks the property methods (no throw)', () => {
+    const target = setup().target;
+    (target as unknown as { style?: unknown }).style = { color: 'red' };
+
+    expect(() => target.emit('pointerdown', pointerEvent('pointerdown'))).not.toThrow();
+    expect(() => target.emit('pointerup', { type: 'pointerup' })).not.toThrow();
+  });
+});
+
 describe('destroy', () => {
   it('clears the pending timer so nothing fires afterwards', () => {
     const { target, onLongPress, gesture } = setup();
@@ -385,8 +629,11 @@ describe('destroy', () => {
       'pointermove',
       'pointerup',
     ]);
-    expect(documentTarget.listenerTypes()).toEqual(['scroll']);
-    expect(windowTarget.listenerTypes()).toEqual(['scroll']);
+    expect(documentTarget.listenerTypes()).toEqual(['scroll', 'visibilitychange']);
+    expect(windowTarget.listenerTypes()).toEqual(['blur', 'scroll']);
+
+    target.emit('pointerdown', pointerEvent('pointerdown'));
+    expect(target.listenerTypes()).toContain('contextmenu');
 
     gesture.destroy();
 

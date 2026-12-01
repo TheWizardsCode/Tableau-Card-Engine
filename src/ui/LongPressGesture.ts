@@ -4,24 +4,33 @@
  * Turns a primary touch or pen press held still for {@link
  * DEFAULT_LONG_PRESS_HOLD_MS} into exactly one `onLongPress` callback, and
  * cancels cleanly on movement beyond {@link DEFAULT_LONG_PRESS_SLOP_PX},
- * release, `pointercancel`/`pointerleave` and a window/document `scroll`.
+ * release, `pointercancel`/`pointerleave`, a window/document `scroll`, a window
+ * `blur` or a hidden document. A further contact (multi-touch) while a press is
+ * in progress is ignored, and the gesture is re-armable once that contact ends.
  *
  * ## Ownership boundary
  *
- * The module owns **recognition only**: it observes pointer events on an
- * injected `target` (the game canvas in production) and reports the press
- * point. It never calls `preventDefault`, installs native-menu/callout
- * suppression, opens a menu or interprets the gesture — those belong to the
- * consuming controller (the shared `ContextMenuSceneController` wiring and the
- * native-menu suppression are separate slices of CG-0MX3TFCUA003TPAA).
+ * The module owns **recognition and its own suppression window**: it observes
+ * pointer events on an injected `target` (the game canvas in production),
+ * reports the press point, and while a press is armed it suppresses the native
+ * browser context menu on that target and the platform touch callout (see
+ * {@link LONG_PRESS_SUPPRESSION_STYLES}). It never opens a menu or interprets
+ * the gesture — that belongs to the consuming controller (the shared
+ * `ContextMenuSceneController` opt-in is a separate slice of
+ * CG-0MX3TFCUA003TPAA). It never calls `preventDefault` on `pointerdown`, so a
+ * host's own press/drag handling is untouched.
+ *
+ * Every listener and style mutation is owned by one teardown path, so each exit
+ * path (cancel, open, `destroy()`) restores exactly the previous state and
+ * `destroy()` stays idempotent and leak-free.
  *
  * ## Injected seams
  *
- * `target`, `onLongPress`, `holdMs`/`slopPx`, `document`/`window` (scroll
- * cancellation) and the timer functions are all injected so the module is a
- * total no-op without a DOM and is driven deterministically by fake timers in
- * a plain Node spec. A mouse pointer never arms: only a primary touch/pen
- * press can start an open.
+ * `target`, `onLongPress`, `holdMs`/`slopPx`, `document`/`window` (scroll,
+ * blur and hidden-document cancellation) and the timer functions are all
+ * injected so the module is a total no-op without a DOM and is driven
+ * deterministically by fake timers in a plain Node spec. A mouse pointer never
+ * arms: only a primary touch/pen press can start an open.
  *
  * ## Node-safety
  *
@@ -37,6 +46,20 @@ export const DEFAULT_LONG_PRESS_HOLD_MS = 500;
 
 /** Default movement tolerance (px) that keeps an open press armed. */
 export const DEFAULT_LONG_PRESS_SLOP_PX = 10;
+
+/**
+ * Inline-style properties suppressed for the armed window, applied only when
+ * the target exposes an inline style (`HTMLElement`-like; never assumed).
+ *
+ * - `touch-action: none` — the browser must not start a pan/zoom gesture from
+ *   the finger that is holding still.
+ * - `-webkit-touch-callout: none` — iOS/WebKit must not raise its own callout
+ *   (share/copy sheet) on the held element.
+ */
+export const LONG_PRESS_SUPPRESSION_STYLES = [
+  'touch-action',
+  '-webkit-touch-callout',
+] as const;
 
 /** Payload reported by {@link LongPressGestureOptions.onLongPress}. */
 export interface LongPressGesturePayload {
@@ -61,12 +84,13 @@ export interface LongPressGestureOptions {
   /** Movement tolerance in px. Default {@link DEFAULT_LONG_PRESS_SLOP_PX}. */
   readonly slopPx?: number;
   /**
-   * Scroll-cancellation source, defaulting to `globalThis.document`.
-   * Pass `null` to skip it (the gesture still arms and fires).
+   * Scroll- and hidden-document-cancellation source, defaulting to
+   * `globalThis.document`. Pass `null` to skip it (the gesture still arms and
+   * fires). A `visibilityState` of `'hidden'` cancels the pending open.
    */
   readonly document?: EventTarget | null;
   /**
-   * Scroll-cancellation source, defaulting to `globalThis.window`.
+   * Scroll- and blur-cancellation source, defaulting to `globalThis.window`.
    * Pass `null` to skip it (the gesture still arms and fires).
    */
   readonly window?: EventTarget | null;
@@ -101,6 +125,29 @@ interface ListenerRegistration {
   readonly type: string;
   readonly handler: EventListener;
   readonly capture: boolean;
+}
+
+/** Minimal structural shape of an inline `style` (`HTMLElement.style`-like). */
+interface StyleLike {
+  getPropertyValue(property: string): string;
+  setProperty(property: string, value: string): void;
+  removeProperty?(property: string): string;
+}
+
+/** A captured inline-style value, restored verbatim on every exit path. */
+interface StyleSnapshot {
+  readonly style: StyleLike;
+  readonly previous: readonly { readonly property: string; readonly value: string }[];
+}
+
+/** Read a target's inline style, or `null` when it exposes none usable. */
+function resolveStyle(target: EventTarget): StyleLike | null {
+  const candidate = (target as { style?: unknown }).style;
+  if (!candidate || typeof candidate !== 'object') return null;
+  const style = candidate as Partial<StyleLike>;
+  if (typeof style.getPropertyValue !== 'function') return null;
+  if (typeof style.setProperty !== 'function') return null;
+  return candidate as StyleLike;
 }
 
 /**
@@ -152,8 +199,11 @@ export function createLongPressGesture(
     options.clearTimeout ?? globalThis.clearTimeout;
 
   const registrations: ListenerRegistration[] = [];
+  let suppressionListeners: ListenerRegistration[] = [];
+  let suppressionStyles: StyleSnapshot | null = null;
   let pendingTimer: ReturnType<typeof setTimeout> | null = null;
   let armed = false;
+  let contactActive = false;
   let destroyed = false;
   let pressX = 0;
   let pressY = 0;
@@ -165,10 +215,22 @@ export function createLongPressGesture(
     type: string,
     handler: EventListener,
     capture = false,
-  ): void {
-    if (!target || typeof target.addEventListener !== 'function') return;
+  ): ListenerRegistration | null {
+    if (!target || typeof target.addEventListener !== 'function') return null;
     target.addEventListener(type, handler, capture);
-    registrations.push({ target, type, handler, capture });
+    const registration: ListenerRegistration = { target, type, handler, capture };
+    registrations.push(registration);
+    return registration;
+  }
+
+  function removeListener(registration: ListenerRegistration): void {
+    const index = registrations.indexOf(registration);
+    if (index >= 0) registrations.splice(index, 1);
+    registration.target.removeEventListener(
+      registration.type,
+      registration.handler,
+      registration.capture,
+    );
   }
 
   function clearPending(): void {
@@ -179,13 +241,65 @@ export function createLongPressGesture(
     armed = false;
   }
 
+  /**
+   * Cancel the native menu on the target and apply the suppression styles.
+   * Installed on arm only, so nothing is suppressed before a press begins.
+   */
+  function armSuppression(): void {
+    if (suppressionStyles !== null || suppressionListeners.length > 0) return;
+
+    const registration = addListener(options.target, 'contextmenu', onContextMenu);
+    if (registration) suppressionListeners.push(registration);
+
+    const style = resolveStyle(options.target);
+    if (style) {
+      const previous: { property: string; value: string }[] = [];
+      for (const property of LONG_PRESS_SUPPRESSION_STYLES) {
+        previous.push({ property, value: style.getPropertyValue(property) });
+        style.setProperty(property, 'none');
+      }
+      suppressionStyles = { style, previous };
+    }
+  }
+
+  /** Restore exactly the previous listener/style state (idempotent). */
+  function releaseSuppression(): void {
+    for (const registration of suppressionListeners.splice(0)) {
+      removeListener(registration);
+    }
+
+    const snapshot = suppressionStyles;
+    suppressionStyles = null;
+    if (!snapshot) return;
+
+    for (const { property, value } of snapshot.previous) {
+      if (value === '' && typeof snapshot.style.removeProperty === 'function') {
+        snapshot.style.removeProperty(property);
+      } else {
+        snapshot.style.setProperty(property, value);
+      }
+    }
+  }
+
+  /**
+   * End the current contact: clear the timer, restore the suppression state and
+   * allow a fresh press to arm again (`pointerup`/`pointercancel`/cancel paths).
+   */
+  function endContact(): void {
+    contactActive = false;
+    clearPending();
+    releaseSuppression();
+  }
+
   function fire(): void {
     pendingTimer = null;
     const originalEvent = pressEvent;
     if (!armed || destroyed || originalEvent === null) return;
     // Disarm before the callback so a re-entrant press can never produce a
-    // second callback for this open (`fires once`).
+    // second callback for this open (`fires once`). The contact itself stays
+    // active until the pointer is released, so a second contact is ignored.
     armed = false;
+    releaseSuppression();
     options.onLongPress({
       screenX: pressX,
       screenY: pressY,
@@ -196,17 +310,19 @@ export function createLongPressGesture(
 
   function onPointerDown(event: Event): void {
     if (destroyed) return;
+    // A further contact during an in-progress press (multi-touch) is ignored:
+    // it neither re-arms nor re-points the pending open.
+    if (contactActive) return;
     const pointer = event as unknown as PointerLikeEvent;
     if (!isLongPressPress(pointer)) return;
 
-    // A new press supersedes any still-pending open.
-    clearPending();
-
+    contactActive = true;
     pressX = coordinate(pointer.screenX);
     pressY = coordinate(pointer.screenY);
     pressPointerType = pointer.pointerType === 'pen' ? 'pen' : 'touch';
     pressEvent = event;
     armed = true;
+    armSuppression();
     pendingTimer = schedule(fire, holdMs);
   }
 
@@ -215,15 +331,34 @@ export function createLongPressGesture(
     const pointer = event as unknown as PointerLikeEvent;
     const dx = coordinate(pointer.screenX) - pressX;
     const dy = coordinate(pointer.screenY) - pressY;
-    if (dx * dx + dy * dy > slopPx * slopPx) clearPending();
+    if (dx * dx + dy * dy > slopPx * slopPx) {
+      // The drag itself keeps the contact active until it is released, but the
+      // open (and its suppression window) is over.
+      clearPending();
+      releaseSuppression();
+    }
   }
 
   function onPointerEnd(): void {
-    clearPending();
+    endContact();
   }
 
   function onScroll(): void {
-    clearPending();
+    endContact();
+  }
+
+  function onBlur(): void {
+    endContact();
+  }
+
+  function onVisibilityChange(): void {
+    const source = documentSource as { visibilityState?: string } | null;
+    if (source && source.visibilityState === 'hidden') endContact();
+  }
+
+  function onContextMenu(event: Event): void {
+    if (destroyed || !armed) return;
+    if (typeof event.preventDefault === 'function') event.preventDefault();
   }
 
   addListener(options.target, 'pointerdown', onPointerDown);
@@ -247,25 +382,23 @@ export function createLongPressGesture(
     addListener(documentSource, 'scroll', onScroll, true);
   }
   addListener(windowSource, 'scroll', onScroll, true);
+  addListener(windowSource, 'blur', onBlur);
+  addListener(documentSource, 'visibilitychange', onVisibilityChange);
 
   return {
     isArmed(): boolean {
       return armed;
     },
     cancel(): void {
-      clearPending();
+      endContact();
     },
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
-      clearPending();
+      endContact();
       pressEvent = null;
       for (const registration of registrations.splice(0)) {
-        registration.target.removeEventListener(
-          registration.type,
-          registration.handler,
-          registration.capture,
-        );
+        removeListener(registration);
       }
     },
   };
