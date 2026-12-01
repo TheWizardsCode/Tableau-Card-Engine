@@ -51,7 +51,12 @@
  *     AND the sole error is one of the transient signatures above — OR when
  *     the summary reports failed files/tests but every reported error is
  *     attributable to the transient signature itself (the failed-file
- *     variant of the same contention transient, CG-0MUIMM28K001W88F).
+ *     variant of the same contention transient, CG-0MUIMM28K001W88F) — OR
+ *     when Vitest 4 aborted the run before any per-file result existed
+ *     (`Test Files   (N)` with an empty count plus `Errors N error`, the
+ *     unhandled-error form a browser WebSocket drop takes,
+ *     RISE-0MX4QPZJN0053X0S) with every reported error attributable to the
+ *     signature.
  *   - If the retry ALSO reports a pure transient failure, accept the run
  *     as green: there is no test failure to mask, and the non-zero exit is
  *     purely a post-completion teardown RPC artefact. This keeps the gate
@@ -1041,7 +1046,8 @@ export function coverageSuffix(label: RunCoverageLabel): string {
 /**
  * True when a retry is allowed.
  *
- * Two shapes qualify (CG-0MUF0LU4X006IXXU, CG-0MUIMM28K001W88F):
+ * Two shapes qualify (CG-0MUF0LU4X006IXXU, CG-0MUIMM28K001W88F), plus the
+ * aborted unhandled-error form (RISE-0MX4QPZJN0053X0S):
  *
  *   1. An all-passed transient failure — every test file passed and the sole
  *      error is a transient signature.
@@ -1050,6 +1056,13 @@ export function coverageSuffix(label: RunCoverageLabel): string {
  *      signature itself (`failuresAreTransientOnly`). This is the failed-file
  *      variant of the same contention transient that previously defeated the
  *      all-passed-only guard and failed the gate spuriously.
+ *   3. An *attributable* aborted run — Vitest 4's unhandled-error form
+ *      (`Test Files   (N)` with no passed count and `Errors N error`) whose
+ *      every error block is the transient signature
+ *      (`hasTransientRecoveryShape`). A browser WebSocket drop that kills the
+ *      run mid-file used to print this shape, which matched neither branch
+ *      above, so the retry never happened and the gate recorded a
+ *      `test_failure` with no test name.
  *
  * Any of `TRANSIENT_SIGNATURES` qualifies here, including
  * `MODULE_FETCH_SIGNATURE` (CG-0MVNDK56G007C1U7). Anything else — a genuine
@@ -1084,10 +1097,39 @@ function containsAny(output: string, signatures: readonly string[]): boolean {
 }
 
 /**
+ * Vitest 4's summary for a run that aborted before any file produced a
+ * per-file result: the passed count is **empty** and only the declared file
+ * total is printed — `Test Files   (2)`. Deliberately anchored on the empty
+ * count slot: an all-passed summary (`Test Files 2 passed (2)`) and a failed
+ * summary (`Test Files 1 failed | 1 passed (2)`) have a count there and are
+ * handled by the branches around it.
+ */
+export const ABORTED_FILE_SUMMARY_RE = /Test Files\s+\(\d+\)/;
+
+/**
+ * Vitest 4's unhandled-error summary line — `Errors  1 error` / `Errors  2
+ * errors`. Printed when the run was poisoned by something that is not a test
+ * failure (Vitest's "Unhandled Error" block), which is the shape a browser
+ * WebSocket drop takes when it aborts the run mid-file (RISE-0MX4QPZJN0053X0S).
+ */
+export const UNHANDLED_ERROR_SUMMARY_RE = /Errors\s+\d+\s+errors?/;
+
+/**
  * The shared attribution shape behind `shouldRetryOnce` /
  * `shouldAcceptBothAttempts`: the output must carry one of `signatures`, and
  * either every file passed with that as the sole error, or the failed summary
  * is attributable solely to `signatures`.
+ *
+ * Three summary shapes qualify (RISE-0MX4QPZJN0053X0S adds the third):
+ *
+ *   1. An all-passed summary — `Test Files N passed (N)`.
+ *   2. A failed summary whose every error block is attributable.
+ *   3. An **aborted** run — `Test Files   (N)` together with `Errors N error`:
+ *      Vitest 4's unhandled-error form, printed when the drop killed the run
+ *      before any per-file result existed. It is never taken at face value:
+ *      the block attribution requirement still applies, so an aborted run
+ *      carrying a genuine assertion/original error stays unattributable and
+ *      is never retried into green (the masking guard).
  */
 function hasTransientRecoveryShape(
   output: string,
@@ -1099,7 +1141,12 @@ function hasTransientRecoveryShape(
   if (hasFailedFiles || hasFailedTests) {
     return failuresAreTransientOnly(output, signatures);
   }
-  return /Test Files\s+\d+\s+passed \(\d+\)/.test(output);
+  if (/Test Files\s+\d+\s+passed \(\d+\)/.test(output)) return true;
+  const abortSummary =
+    ABORTED_FILE_SUMMARY_RE.test(output) &&
+    UNHANDLED_ERROR_SUMMARY_RE.test(output);
+  if (abortSummary) return failuresAreTransientOnly(output, signatures);
+  return false;
 }
 
 /**

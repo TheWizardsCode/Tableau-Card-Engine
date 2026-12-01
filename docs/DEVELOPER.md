@@ -1120,7 +1120,7 @@ Two mitigations are in place in this repository:
 2. **Retry-once on the transient signatures (attribution-aware)** —
    the unit **and** browser steps in `scripts/run-ci-tests.sh` run through
    `scripts/vitest-run-with-retry.ts`, whose `shouldRetryOnce` guard recovers
-   two shapes of the same contention transient (`TRANSIENT_SIGNATURES`:
+   three shapes of the same contention transient (`TRANSIENT_SIGNATURES`:
    `WORKER_TIMEOUT_SIGNATURE`, `BROWSER_DROP_SIGNATURE` and
    `MODULE_FETCH_SIGNATURE`):
 
@@ -1136,12 +1136,34 @@ Two mitigations are in place in this repository:
      load Vitest counted the poisoned file/test as failed, which defeated the
      previous all-passed-only guard and failed the gate spuriously even though
      a re-run at the same commit was green.
+   - **Attributable aborted unhandled-error transient**
+     (RISE-0MX4QPZJN0053X0S) — Vitest 4 aborted the run before any per-file
+     result existed, so the summary prints `Test Files   (N)` with an **empty**
+     passed count plus `Errors N error`:
+
+     ```
+      Test Files   (2)
+           Tests  1 passed (237)
+          Errors  1 error
+     ```
+
+     That summary matches neither branch above (no `passed` count, no
+     `failed` count), so a dropped browser WebSocket escaped the retry and the
+     consuming game repo's gate recorded a `test_failure` whose failure list
+     was pure `❯ <frame>` stack lines. The shape is recognised by
+     `ABORTED_FILE_SUMMARY_RE` + `UNHANDLED_ERROR_SUMMARY_RE`, and the
+     attribution requirement still applies
+     (`failuresAreTransientOnly`), so the fail-closed direction is unchanged.
 
    The guard is unit-tested in `tests/scripts/vitest-run-with-retry.test.ts`,
    including **regression fixtures** of the recorded
    CG-0MUIMM28K001W88F failing run and the recorded
    CG-0MVNDK56G007C1U7 module-fetch incident, plus their genuine-assertion
-   counter-cases. A genuine assertion failure (a `Failed Tests` block carrying
+   counter-cases, and the consuming game repo pins the aborted
+   unhandled-error shape against the recorded RISE-0MX4QPZJN0053X0S drop in its
+   `tests/infra/` suite (it imports `scripts/vitest-run-with-retry.ts`
+   directly, so the shape cannot regress unnoticed). A genuine assertion
+   failure (a `Failed Tests` block carrying
    an `AssertionError`, not the timeout) can never be retried or hidden. If the
    retry is **also** a pure transient failure of one of the two original
    signatures (both attempts poisoned by sustained contention), the run is
