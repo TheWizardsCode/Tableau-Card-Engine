@@ -1001,65 +1001,6 @@ export const SLL_OVERLAY_SEPARATOR_LENGTH = 36;
 /** Colours for the SLL overlay element markers. */
 export const SLL_ELEMENT_COLORS: ReadonlyArray<number> = [0x66ddff, 0x66ff99, 0xffcc66, 0xff8899];
 
-// ── Router Scene ──────────────────────────────────────────────────────
-
-/** Y position of the router title text. */
-export const ROUTER_TITLE_Y = 24;
-
-/** Font size for the router title. */
-export const ROUTER_TITLE_FONT_SIZE = '28px';
-
-/** Y position of the router subtitle text. */
-export const ROUTER_SUBTITLE_Y = 52;
-
-/** Font size for the router subtitle. */
-export const ROUTER_SUBTITLE_FONT_SIZE = '13px';
-
-/** X offset of the transition toggle from the right edge. */
-export const ROUTER_TOGGLE_X_OFFSET = 20;
-
-/** Y position of the transition toggle. */
-export const ROUTER_TOGGLE_Y = 10;
-
-/** Font size for the transition toggle. */
-export const ROUTER_TOGGLE_FONT_SIZE = '10px';
-
-/** Column breakpoints for the adaptive grid. */
-export const ROUTER_GRID_COLS_MAX = { two: 2, four: 6, six: 9 };
-
-/** Font size for the scene card title. */
-export const ROUTER_CARD_TITLE_FONT_SIZE = '15px';
-
-/** Font size for the scene card description. */
-export const ROUTER_CARD_DESC_FONT_SIZE = '10px';
-
-/** Line spacing for the scene card description. */
-export const ROUTER_CARD_DESC_LINE_SPACING = 2;
-
-/** Horizontal padding for the description word-wrap width. */
-export const ROUTER_CARD_DESC_PAD_X = 24;
-
-/** Minimum description height reserved below the title (px). */
-export const ROUTER_CARD_DESC_RESERVED_H = 60;
-
-/** Title offset below the card top edge (px). */
-export const ROUTER_CARD_TITLE_OFFSET_Y = 18;
-
-/** Description offset below the card centre (px). */
-export const ROUTER_CARD_DESC_OFFSET_Y = 6;
-
-/** Open label offset above the card bottom edge (px). */
-export const ROUTER_CARD_OPEN_OFFSET_Y = 16;
-
-/** Font size for the open label. */
-export const ROUTER_CARD_OPEN_FONT_SIZE = '13px';
-
-/** Duration for the router exit transition (ms). */
-export const ROUTER_EXIT_TRANSITION_MS = 200;
-
-/** Stroke width for the router scene cards. */
-export const ROUTER_CARD_STROKE_WIDTH = 1.5;
-
 // ── Card Index Scene ───────────────────────────────────────────────────
 
 /** Font size for the filter label and clear button row. */

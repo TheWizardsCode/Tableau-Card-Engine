@@ -69,6 +69,19 @@ export type { ContainerClip, ClipRect, ClipRenderer } from './ContainerClip';
 export { createCardHighlight } from './cardHighlight';
 export type { CardHighlight, CardHighlightOptions } from './cardHighlight';
 
+// Touch/pen long-press recognition (Phaser-free, injected pointer/timer seams)
+export {
+  createLongPressGesture,
+  DEFAULT_LONG_PRESS_HOLD_MS,
+  DEFAULT_LONG_PRESS_SLOP_PX,
+  LONG_PRESS_SUPPRESSION_STYLES,
+} from './LongPressGesture';
+export type {
+  LongPressGesture,
+  LongPressGestureOptions,
+  LongPressGesturePayload,
+} from './LongPressGesture';
+
 // Reusable drag-and-drop lifecycle module
 // (extracted from Beleaguered Castle; consumed by Main Street drag-to-buy)
 export {
@@ -157,8 +170,66 @@ export {
   DEFAULT_PROSE_PAGE_CHARS,
 } from './prose-pagination';
 export type { ProsePagination } from './prose-pagination';
+
+// Shared keyboard navigation for choice lists and modal overlay focus
+// (CG-0MWR0BKIT0084ZID; GDD G11 / gap B7). See docs/DEVELOPER.md →
+// Keyboard navigation helpers.
+export {
+  attachChoiceNavigation,
+  attachOverlayFocus,
+  isManagedOverlayOpen,
+  managedOverlayDepth,
+  resolveChoiceKeyAction,
+  resolveOverlayKeyAction,
+  wrapIndex,
+} from './keyboard-navigation';
+export type {
+  ChoiceKeyAction,
+  ChoiceKeyGroups,
+  ChoiceNavigationOptions,
+  KeyboardSeam,
+  LifecycleSeam,
+  OverlayFocusable,
+  OverlayFocusOptions,
+  OverlayKeyAction,
+  OverlayKeyModifiers,
+} from './keyboard-navigation';
 export { runSceneTransition } from './sceneTransition';
 export type { SceneTransitionOptions, SceneTransitionMode, SceneTransitionType } from './sceneTransition';
+
+// Act/scene exit presentation (banner + outcome + route, CG-0MWR0BJBU005TDTT)
+// See docs/ui-animations.md → presentSceneExit
+export {
+  presentSceneExit,
+  planSceneExitPresentation,
+  resolveSceneExitSfxKey,
+  playSceneExitSfx,
+  SCENE_EXIT_STEP_MS,
+  SCENE_EXIT_AUTO_ADVANCE_MS,
+  SCENE_EXIT_TEXT_SEPARATOR,
+  SCENE_EXIT_ACT_CLOSED_SFX,
+  SCENE_EXIT_SCENE_CLOSED_SFX,
+  SCENE_EXIT_PRESENTATION_DEPTH,
+  SCENE_EXIT_OUTCOME_COLOURS,
+} from './scene-exit-presentation';
+export type {
+  PresentSceneExitOptions,
+  SceneExitAnchors,
+  SceneExitAnchorName,
+  SceneExitAnchorPoint,
+  SceneExitAnchorResolver,
+  SceneExitOutcome,
+  SceneExitPlan,
+  SceneExitPlanOptions,
+  SceneExitPresentationHandle,
+  SceneExitPresentationScheduler,
+  SceneExitPresentationTimer,
+  SceneExitSfxOptions,
+  SceneExitSfxSelection,
+  SceneExitSoundPlayer,
+  SceneExitStep,
+  SceneExitStepKey,
+} from './scene-exit-presentation';
 
 // Card layout helpers
 export { layoutCardPositions } from './layoutCardPositions';
@@ -254,6 +325,21 @@ export type {
   TooltipPosition,
   ViewportTooltipPositionOptions,
 } from './Tooltip';
+
+// Shared right-click context menu (DOM overlay + scene-lifecycle controller).
+// The barrel is Phaser-bearing as a whole; Node unit specs import the deep
+// path (`src/ui/ContextMenu`) — see the module doc's node-safety note.
+export {
+  ContextMenuView,
+  ContextMenuSceneController,
+  suppressCanvasContextMenu,
+  computeContextMenuPosition,
+} from './ContextMenu';
+export type {
+  ContextMenuAction,
+  ContextMenuRequest,
+  ContextMenuViewContent,
+} from './ContextMenu';
 export type {
   ExtraToggleConfig,
   SettingsPanelConfig,
@@ -586,6 +672,26 @@ export type { HighlightZoneConfig, HighlightStyle } from './HighlightManager';
 // HintBar – shared hint/instruction text component
 export { HintBar } from './HintBar';
 export type { HintBarOptions } from './HintBar';
+
+// ResourceHud – declared resource-set HUD (one labelled item per declared key)
+export {
+  RESOURCE_HUD_MARKERS,
+  ResourceHud,
+  formatResourceAmount,
+  formatResourceLabel,
+  readResourceBounds,
+  readResourceValue,
+  resolveResourceState,
+} from './ResourceHud';
+export type {
+  ResourceHudAlign,
+  ResourceHudBounds,
+  ResourceHudItem,
+  ResourceHudOptions,
+  ResourceHudSoundPlayer,
+  ResourceHudState,
+  ResourceHudStyle,
+} from './ResourceHud';
 
 // Layout ownership / visibility controller
 // Re-exported from core-engine for convenience: SLL consumers can import

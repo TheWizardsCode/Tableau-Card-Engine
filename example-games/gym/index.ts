@@ -36,6 +36,7 @@ export { GymRuleEngineScene } from './scenes/GymRuleEngineScene';
 export { GymDlcUnlockScene } from './scenes/GymDlcUnlockScene';
 export { GymStorylineScene } from './scenes/GymStorylineScene';
 export { GymLongErasureScene } from './scenes/GymLongErasureScene';
+export { GymContextMenuScene } from './scenes/GymContextMenuScene';
 
 export {
   GYM_ROUTER_KEY,
@@ -64,6 +65,7 @@ export {
   GYM_DLC_UNLOCK_KEY,
   GYM_STORYLINE_KEY,
   GYM_LONG_ERASURE_KEY,
+  GYM_CONTEXT_MENU_KEY,
   GYM_SCENE_CATALOGUE,
 } from './GymRegistry';
 export type { GymSceneEntry } from './GymRegistry';

@@ -28,6 +28,9 @@ import {
   GYM_STORYLINE_KEY,
   GYM_LONG_ERASURE_KEY,
   GYM_SCENE_CATALOGUE,
+  GYM_SCENE_CATEGORY_ORDER,
+  getGymSceneIconPath,
+  groupGymScenesByCategory,
 } from '../../example-games/gym/GymRegistry';
 import type { GymSceneEntry } from '../../example-games/gym/GymRegistry';
 
@@ -92,5 +95,73 @@ describe('GymRegistry', () => {
     const keys = GYM_SCENE_CATALOGUE.map((e: GymSceneEntry) => e.sceneKey);
     const uniqueKeys = new Set(keys);
     expect(uniqueKeys.size).toBe(keys.length);
+  });
+
+  it('every catalogue entry declares a known category and a unique icon key', () => {
+    const iconKeys = new Set<string>();
+    for (const entry of GYM_SCENE_CATALOGUE) {
+      expect(GYM_SCENE_CATEGORY_ORDER).toContain(entry.category);
+      expect(entry.iconKey, `${entry.sceneKey} is missing iconKey`).toBeTruthy();
+      expect(entry.iconKey?.length).toBeGreaterThan(0);
+      // Icon keys map one-to-one onto assets — no two entries share one.
+      expect(iconKeys.has(entry.iconKey as string)).toBe(false);
+      iconKeys.add(entry.iconKey as string);
+    }
+  });
+
+  it('groups the catalogue by category without losing or reordering entries', () => {
+    const groups = groupGymScenesByCategory();
+
+    // Every non-empty category appears exactly once, in declared order.
+    const groupNames = groups.map((group) => group.category);
+    expect(groupNames).toEqual(
+      GYM_SCENE_CATEGORY_ORDER.filter((category) =>
+        GYM_SCENE_CATALOGUE.some((entry) => entry.category === category),
+      ),
+    );
+
+    // Concatenating the groups keeps every entry exactly once (grouped by
+    // category, so global order is the group order, not catalogue order).
+    const flattened = groups.flatMap((group) => group.entries);
+    expect(flattened.length).toBe(GYM_SCENE_CATALOGUE.length);
+    expect(new Set(flattened.map((entry) => entry.sceneKey))).toEqual(
+      new Set(GYM_SCENE_CATALOGUE.map((entry) => entry.sceneKey)),
+    );
+
+    // Within a group, catalogue order is preserved (relative subsequence).
+    const catalogueOrder = GYM_SCENE_CATALOGUE.map((entry) => entry.sceneKey);
+    for (const group of groups) {
+      const groupOrder = group.entries.map((entry) => entry.sceneKey);
+      const indices = groupOrder.map((key) => catalogueOrder.indexOf(key));
+      expect(indices).toEqual([...indices].sort((a, b) => a - b));
+    }
+
+    // Every group carries at least one entry and only that category.
+    for (const group of groups) {
+      expect(group.entries.length).toBeGreaterThan(0);
+      for (const entry of group.entries) {
+        expect(entry.category).toBe(group.category);
+      }
+    }
+  });
+
+  it('resolves each icon asset path from its icon key', () => {
+    for (const entry of GYM_SCENE_CATALOGUE) {
+      expect(getGymSceneIconPath(entry)).toBe(
+        `assets/gym-icons/${entry.iconKey}.svg`,
+      );
+    }
+  });
+
+  it('falls back to the scene key when an entry has no icon key', () => {
+    const entry: GymSceneEntry = {
+      sceneKey: GYM_DECK_RNG_KEY,
+      title: 'Fallback',
+      description: 'No icon configured.',
+      category: 'Cards & State',
+    };
+    expect(getGymSceneIconPath(entry)).toBe(
+      `assets/gym-icons/${GYM_DECK_RNG_KEY}.svg`,
+    );
   });
 });

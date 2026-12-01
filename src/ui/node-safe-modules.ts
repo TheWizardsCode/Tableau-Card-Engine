@@ -33,6 +33,8 @@ export const uiNodeSafeModules = [
   'shakeIllegalMove',
   // Reusable drag-and-drop lifecycle manager; injected scene hooks, no Phaser values.
   'dragDrop',
+  // Touch/pen long-press recognition; injected pointer/timer seams, no imports.
+  'LongPressGesture',
   // Screen Layout Language core geometry/resolution engine; pure math + types.
   'screen-layout',
   // SLL composition helpers that layer parsed layouts; pure data transforms.
@@ -59,6 +61,12 @@ export const uiNodeSafeModules = [
   'narration-reveal',
   // Word-boundary prose pagination for a fixed display budget; pure string work.
   'prose-pagination',
+  // Shared keyboard choice/overlay-focus navigation; injected seams, type-only Phaser.
+  'keyboard-navigation',
+  // Act/scene exit planner + SFX resolver + banner; Phaser appears only as an
+  // elided type and positions arrive from injected SLL anchors
+  // (CG-0MWZCPQJG000UT5R).
+  'scene-exit-presentation',
 ] as const;
 
 /** Union of the `src/ui` module basenames promised by {@link uiNodeSafeModules}. */
