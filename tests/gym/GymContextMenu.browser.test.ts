@@ -22,6 +22,9 @@
  *     where the game's canvas suppression does not reach)
  *   - the scene's repaint/refresh path (`refreshAll`) dismisses an open menu
  *     without dispatching (AC4)
+ *   - the opt-in touch/pen long-press path: a held touch on the fort opens
+ *     exactly one menu at the press point (~500 ms, none before), and a hold
+ *     on empty board (a resolver miss) opens none
  *
  * @module tests/gym/GymContextMenu.browser.test
  */
@@ -113,6 +116,63 @@ function findOpenMenu(): HTMLElement | null {
     if (node.style.display === 'block') return node;
   }
   return null;
+}
+
+/** Every menu root currently painted (`display: block`), in DOM order. */
+function openMenus(): HTMLElement[] {
+  return Array.from(document.querySelectorAll('body > div[role="menu"]')).filter(
+    (el) => (el as HTMLElement).style.display === 'block',
+  ) as HTMLElement[];
+}
+
+/**
+ * Dispatch a REAL primary touch press at game coordinates, without releasing
+ * it (the hold is what the gesture measures).
+ *
+ * `screenX`/`screenY` are set to the same point because the gesture reports
+ * `PointerEvent.screenX`/`screenY` as the press point the host resolves.
+ */
+function dispatchTouchPress(
+  canvas: HTMLCanvasElement,
+  gameX: number,
+  gameY: number,
+): { clientX: number; clientY: number } {
+  const rect = canvas.getBoundingClientRect();
+  const clientX = rect.left + gameX;
+  const clientY = rect.top + gameY;
+
+  canvas.dispatchEvent(
+    new PointerEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      pointerType: 'touch',
+      isPrimary: true,
+      button: 0,
+      buttons: 1,
+      clientX,
+      clientY,
+      screenX: clientX,
+      screenY: clientY,
+    }),
+  );
+  return { clientX, clientY };
+}
+
+/** Release the simulated touch contact (ends the gesture's suppression window). */
+function releaseTouch(canvas: HTMLCanvasElement): void {
+  canvas.dispatchEvent(
+    new PointerEvent('pointerup', {
+      bubbles: true,
+      pointerType: 'touch',
+      isPrimary: true,
+      button: 0,
+    }),
+  );
+}
+
+/** Wait past the gesture's default 500 ms hold threshold. */
+function waitPastHold(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 600));
 }
 
 /** The menu's entry buttons, in model order. */
@@ -311,6 +371,49 @@ describe('GymContextMenuScene secondary-button path', () => {
         configurable: true,
       });
     }
+  });
+
+  it('a press on empty board (a resolver miss) opens no menu for a touch long-press (AC1/AC2)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    dispatchTouchPress(boot.canvas, 200, 650);
+    await waitPastHold();
+
+    expect(scene.contextMenu.isOpen).toBe(false);
+    expect(openMenus()).toHaveLength(0);
+    expect(scene.dispatchedActions).toEqual([]);
+    releaseTouch(boot.canvas);
+  });
+
+  it('opens exactly one menu from a real touch long-press on the fort (AC1)', async () => {
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    const point = dispatchTouchPress(boot.canvas, scene.targetAnchor.x, scene.targetAnchor.y);
+
+    // Not before the hold threshold: one menu opens at ~500 ms, not on press.
+    expect(scene.contextMenu.isOpen).toBe(false);
+    expect(openMenus()).toHaveLength(0);
+
+    await waitPastHold();
+
+    expect(scene.contextMenu.isOpen).toBe(true);
+    const menus = openMenus();
+    expect(menus).toHaveLength(1);
+    const rect = menus[0].getBoundingClientRect();
+    expect(Math.abs(rect.left - point.clientX)).toBeLessThanOrEqual(1);
+    expect(Math.abs(rect.top - point.clientY)).toBeLessThanOrEqual(1);
+    expect(menuEntries(menus[0]).map((b) => b.textContent)).toEqual([
+      ATTACK_ENTRY_LABEL,
+      'Study the battlements',
+      'Offer a truce',
+    ]);
+    expect(scene.dispatchedActions).toEqual([]);
+
+    releaseTouch(boot.canvas);
   });
 
   it('a press near the bottom-right viewport corner keeps the menu fully inside 0..innerWidth / 0..innerHeight (AC5)', async () => {

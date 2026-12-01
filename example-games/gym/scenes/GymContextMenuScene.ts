@@ -10,7 +10,9 @@
  * (`refreshAll`), so a board repaint always closes an open menu.
  *
  * The demo target (a "Sea Fort") opens the menu **at the pointer** on a
- * secondary-button press; hovering it feeds the scene's own DOM tooltip,
+ * secondary-button press, and — through the controller's opt-in
+ * `attachLongPress` gesture — on a touch/pen press held still (~500 ms);
+ * hovering it feeds the scene's own DOM tooltip,
  * which the controller's `dismissTooltip` hook supersedes on open. The action
  * list is derived by the demo itself — no rule evaluation happens inside the
  * component call — and each enabled action has a visible, audible effect
@@ -132,11 +134,11 @@ export class GymContextMenuScene extends GymSceneBase {
     this.initHelp([
       {
         heading: 'Features',
-        body: 'Demonstrates the shared ContextMenuSceneController: the engine paints, positions and dismisses a right-click menu; the scene owns the content and the verbs. The demo target opens the menu AT THE POINTER on a secondary-button press, with data-only detail lines and an ordered action list derived by the scene. The browser\'s native context menu is suppressed on the canvas only. The boundary is: content and verbs stay in the game — the engine performs no rule evaluation and never invents an entry. The engine also owns a full WAI-ARIA menu contract: role="menu"/"menuitem", a single roving tabindex, aria-disabled on unavailable entries, aria-describedby for the detail block, focus moved into the menu on open and restored to the invoker on close, arrow/Home/End/type-ahead navigation, and no focus trap.'
+        body: 'Demonstrates the shared ContextMenuSceneController: the engine paints, positions and dismisses a right-click menu; the scene owns the content and the verbs. The demo target opens the menu AT THE POINTER on a secondary-button press, with data-only detail lines and an ordered action list derived by the scene. The same menu also opens from a TOUCH/PEN LONG-PRESS via the controller\'s opt-in attachLongPress gesture: the engine owns the hold timing (~500 ms), the movement/release cancellation and the native-menu suppression, while the scene resolves the press point to a target (a press on empty board resolves to null and opens nothing). The browser\'s native context menu is suppressed on the canvas only. The boundary is: content and verbs stay in the game — the engine performs no rule evaluation and never invents an entry. The engine also owns a full WAI-ARIA menu contract: role="menu"/"menuitem", a single roving tabindex, aria-disabled on unavailable entries, aria-describedby for the detail block, focus moved into the menu on open and restored to the invoker on close, arrow/Home/End/type-ahead navigation, and no focus trap.'
       },
       {
         heading: 'Controls',
-        body: 'Right-click the Sea Fort to open its menu at the cursor.\nHover the fort: a DOM tooltip describes it; opening the menu supersedes it (the controller dismisses the scene tooltip).\nKeyboard once open: focus lands on the first available action. Up/Down move with wrap-around, Home/End jump to the first/last action, typing a letter jumps to the next action starting with it, Enter/Space activates, Escape closes, Tab leaves the menu (no focus trap). Unavailable actions are announced as disabled and skipped. Closing returns focus to the element that invoked the menu.\nBrowser route: the Menu key / Shift+F10 raises the canvas `contextmenu` event on the focused element; a host that opens the menu from that event inherits this same keyboard model (this demo opens from the right-click pointer path).\n[ Cast cannons at the fort ]: an enabled action — dispatches once, closes the menu, and shows an animated + audible effect (log/status line, pop and CARD_SWAP sfx).\n[ Study the battlements ]: a second enabled action with its own effect.\n[ Offer a truce ]: a disabled action carrying its reason ("The fort does not negotiate") — it is marked aria-disabled, skipped by the keyboard and never dispatches.\nEscape, a left/right press outside the menu, window blur, a hidden tab, the [ Repaint ] button and scene teardown all close the menu WITHOUT dispatching.\n[ Repaint ]: the scene\'s refresh path — closes any open menu so a stale menu can never act after a board repaint.'
+        body: 'Right-click the Sea Fort to open its menu at the cursor.\nPress and hold the fort (touch/pen) for ~0.5 s to open her menu — drag or lift early to cancel.\nHover the fort: a DOM tooltip describes it; opening the menu supersedes it (the controller dismisses the scene tooltip).\nKeyboard once open: focus lands on the first available action. Up/Down move with wrap-around, Home/End jump to the first/last action, typing a letter jumps to the next action starting with it, Enter/Space activates, Escape closes, Tab leaves the menu (no focus trap). Unavailable actions are announced as disabled and skipped. Closing returns focus to the element that invoked the menu.\nBrowser route: the Menu key / Shift+F10 raises the canvas `contextmenu` event on the focused element; a host that opens the menu from that event inherits this same keyboard model (this demo opens from the right-click pointer path).\n[ Cast cannons at the fort ]: an enabled action — dispatches once, closes the menu, and shows an animated + audible effect (log/status line, pop and CARD_SWAP sfx).\n[ Study the battlements ]: a second enabled action with its own effect.\n[ Offer a truce ]: a disabled action carrying its reason ("The fort does not negotiate") — it is marked aria-disabled, skipped by the keyboard and never dispatches.\nEscape, a left/right press outside the menu, window blur, a hidden tab, the [ Repaint ] button and scene teardown all close the menu WITHOUT dispatching.\n[ Repaint ]: the scene\'s refresh path — closes any open menu so a stale menu can never act after a board repaint.'
       },
       {
         heading: 'Usage Example',
@@ -144,7 +146,7 @@ export class GymContextMenuScene extends GymSceneBase {
       },
       {
         heading: 'Test Plan',
-        body: '1. Hover the Sea Fort → a tooltip appears; move away → it disappears\n2. Right-click the Sea Fort → the menu opens AT the cursor with the fort\'s detail lines and 3 actions in order; focus lands on the first available action\n3. The "Offer a truce" entry is disabled: it carries aria-disabled, is skipped by the arrow keys/type-ahead and shows its reason in the status line\n4. Press Down/Up → focus wraps between the two available actions, skipping the disabled one; Home/End jump to the first/last available action\n5. Type "c" → focus moves to "Cast cannons at the fort"; Enter → dispatches exactly once, menu closes, status/log show the effect, a pop + CARD_SWAP sfx play\n6. Open again, press Escape → menu closes, nothing dispatched, focus returns to the invoking element\n7. Open, click an empty canvas spot (left or right) → menu closes, nothing dispatched\n8. Right-click near the bottom-right viewport corner → the menu stays fully inside the viewport\n9. Open, press [ Repaint ] → menu closes without dispatching\n10. Switch scenes → no menu node or listener survives'
+        body: '1. Hover the Sea Fort → a tooltip appears; move away → it disappears\n2. Right-click the Sea Fort → the menu opens AT the cursor with the fort\'s detail lines and 3 actions in order; focus lands on the first available action\n2a. Press and hold the Sea Fort with a touch/pen for ~0.5 s → exactly one menu opens at the pressed point, with the same detail lines and actions as the right-click path\n2b. Press and hold the fort, then drag away or lift before ~0.5 s → no menu opens\n3. The "Offer a truce" entry is disabled: it carries aria-disabled, is skipped by the arrow keys/type-ahead and shows its reason in the status line\n4. Press Down/Up → focus wraps between the two available actions, skipping the disabled one; Home/End jump to the first/last available action\n5. Type "c" → focus moves to "Cast cannons at the fort"; Enter → dispatches exactly once, menu closes, status/log show the effect, a pop + CARD_SWAP sfx play\n6. Open again, press Escape → menu closes, nothing dispatched, focus returns to the invoking element\n7. Open, click an empty canvas spot (left or right) → menu closes, nothing dispatched\n8. Right-click near the bottom-right viewport corner → the menu stays fully inside the viewport\n9. Open, press [ Repaint ] → menu closes without dispatching\n10. Switch scenes → no menu node or listener survives'
       }
     ]);
 
@@ -196,6 +198,13 @@ export class GymContextMenuScene extends GymSceneBase {
 
     // Wire the controller: install the canvas-scoped native-menu suppression.
     this.contextMenu.attach(this.game.canvas);
+    // Opt in to the touch/pen long-press gesture. The engine owns the timing,
+    // cancellation and suppression; the scene resolves the press point to a
+    // target (a miss is `null`, so a touch on empty board opens nothing).
+    this.contextMenu.attachLongPress(
+      this.game.canvas,
+      (screenX, screenY) => this.resolveFortAt(screenX, screenY),
+    );
 
     // SoundManager drives the animated-and-audible action rule.
     this.soundManager = this.createSoundManager();
@@ -285,7 +294,33 @@ export class GymContextMenuScene extends GymSceneBase {
    */
   private openMenuForTarget(x: number, y: number): void {
     const client = this.toClient(x, y);
-    const request: ContextMenuRequest<string> = {
+    this.contextMenu.show(this.buildFortRequest(client.x, client.y));
+    this.logEvent('Menu open — "Offer a truce" is disabled: the fort does not negotiate');
+    this.paintStatus();
+  }
+
+  /**
+   * The long-press resolver: map a viewport (client) press point back to game
+   * space, hit-test the fort's rectangle and build the same request the
+   * secondary-button path builds.
+   *
+   * The engine deliberately knows nothing about game objects, so the scene
+   * supplies the hit test. A miss returns `null` — the demo opens nothing when
+   * the player holds an empty part of the board, teaching the documented
+   * `null` contract rather than snapping to the nearest target.
+   */
+  resolveFortAt(screenX: number, screenY: number): ContextMenuRequest<string> | null {
+    if (!this.targetRoot) return null;
+    const point = this.toGame(screenX, screenY);
+    const insideX = Math.abs(point.x - this.targetRoot.x) <= TARGET_WIDTH / 2;
+    const insideY = Math.abs(point.y - this.targetRoot.y) <= TARGET_HEIGHT / 2;
+    if (!insideX || !insideY) return null;
+    return this.buildFortRequest(screenX, screenY);
+  }
+
+  /** Compose the fort's event-time request for a viewport (client) point. */
+  private buildFortRequest(screenX: number, screenY: number): ContextMenuRequest<string> {
+    return {
       content: {
         detailLines: [
           'Sea Fort',
@@ -293,13 +328,10 @@ export class GymContextMenuScene extends GymSceneBase {
         ],
         actions: this.buildFortActions(),
       },
-      screenX: client.x,
-      screenY: client.y,
+      screenX,
+      screenY,
       target: SEA_FORT_ID,
     };
-    this.contextMenu.show(request);
-    this.logEvent('Menu open — "Offer a truce" is disabled: the fort does not negotiate');
-    this.paintStatus();
   }
 
   /** The fort's ordered actions, derived by the demo. */
@@ -443,6 +475,26 @@ export class GymContextMenuScene extends GymSceneBase {
     const left = rect?.left ?? 0;
     const top = rect?.top ?? 0;
     return { x: left + x, y: top + y };
+  }
+
+  /**
+   * Convert viewport (client) coordinates to canvas-game coordinates — the
+   * inverse of {@link toClient}.
+   *
+   * The rect offset handles a canvas that is not at the viewport origin; the
+   * game-size / rect-size ratio handles a CSS-scaled canvas (a responsive
+   * `Scale.FIT` shell), so a hold on the painted fort still hit-tests the
+   * fort's game-space rectangle. A zero-sized rect (headless) falls back to a
+   * 1:1 mapping.
+   */
+  private toGame(screenX: number, screenY: number): PixelPoint {
+    const rect = this.game.canvas?.getBoundingClientRect();
+    const left = rect?.left ?? 0;
+    const top = rect?.top ?? 0;
+    const gameSize = this.scale.gameSize;
+    const scaleX = rect && rect.width > 0 ? gameSize.width / rect.width : 1;
+    const scaleY = rect && rect.height > 0 ? gameSize.height / rect.height : 1;
+    return { x: (screenX - left) * scaleX, y: (screenY - top) * scaleY };
   }
 
   // ── Teardown ───────────────────────────────────────────────
