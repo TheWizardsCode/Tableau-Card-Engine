@@ -241,6 +241,45 @@ const ALL_FAIL_OUTPUT = [
   '      Tests  4663 failed | 10 passed (4673)',
 ].join('\n');
 
+/**
+ * The recorded browser-socket-drop stage, as the gate captured it: the
+ * verbatim `tests/scripts/fixtures/browser-socket-drop/{stdout,stderr}.txt`
+ * pair (cache entry `3945fcc58062dc3202d9b2b5ec423fc2`, would-be-commit tree
+ * `082912b6f9ad59e0bed90f2cbcc810be5f1fd564`) joined exactly the way
+ * `run_suite` joins the two streams.
+ *
+ * Read from disk rather than re-synthesised inline: the assertion is only
+ * worth something if it pins the bytes the gate actually recorded (AC1 of
+ * RISE-0MX4W6EIU008L1CJ). The pair lives beside this file so the evidence
+ * travels with the shape code it guards.
+ */
+const BROWSER_DROP_FIXTURE_DIR = path.join(
+  __dirname,
+  'fixtures',
+  'browser-socket-drop',
+);
+
+function readBrowserDropFixture(name: string): string {
+  return fs.readFileSync(path.join(BROWSER_DROP_FIXTURE_DIR, name), 'utf8');
+}
+
+function recordedBrowserDrop(): string {
+  return `${readBrowserDropFixture('stdout.txt')}\n${readBrowserDropFixture('stderr.txt')}`;
+}
+
+/**
+ * A genuine assertion failure block, in Vitest's own format. Its
+ * `AssertionError:` line starts a new error block that carries no transient
+ * signature, so the masking guard must refuse it however loudly the drop
+ * signature appears elsewhere in the same output.
+ */
+const GENUINE_ASSERTION_BLOCK = [
+  ' FAIL  |browser (chromium)| tests/the-rising/the-rising-interaction.browser.test.ts > face-off > attributes the hit to the pin',
+  'AssertionError: expected 1 to be 2 // Object.is equality',
+  ' \u276f tests/the-rising/the-rising-interaction.browser.test.ts:412:31',
+  '',
+].join('\n');
+
 // ── shouldRetryOnce ──────────────────────────────────────────
 
 describe('shouldRetryOnce (masking-guarded transient detection)', () => {
@@ -559,6 +598,121 @@ describe('runWithRetry (module-fetch transient, CG-0MVNDK56G007C1U7)', () => {
     };
     expect(await runWithRetry([], runner, warnSpy)).toBe(1);
     expect(calls).toBe(1);
+  });
+});
+
+// ── Recorded aborted unhandled-error drop (RISE-0MX4QPZJN0053X0S) ──
+// Pinned here, in the repo that owns the matcher, so a regression in the
+// aborted shape fails core's own suite instead of only a consuming game
+// repo's gate (RISE-0MX4W6EIU008L1CJ).
+
+describe('recorded browser-socket-drop fixture (verbatim evidence)', () => {
+  it('carries the Vitest 4 aborted unhandled-error summary', () => {
+    const stdout = readBrowserDropFixture('stdout.txt');
+
+    // The empty passed count is the whole point: `Test Files   (2)`.
+    expect(stdout).toContain('Test Files   (2)');
+    expect(stdout).toContain('Errors  1 error');
+    // ... and neither pre-existing branch can read it as an all-passed or a
+    // failed summary, which is exactly why the drop used to escape the retry.
+    expect(stdout).not.toMatch(/Test Files\s+\d+\s+passed \(\d+\)/);
+    expect(stdout).not.toMatch(/Test Files\s+\d+\s+failed/);
+  });
+
+  it('carries the browser drop signature in its unhandled-error block', () => {
+    const stderr = readBrowserDropFixture('stderr.txt');
+
+    expect(stderr).toContain(BROWSER_DROP_SIGNATURE);
+    // The teardown RPC complaint rides in the SAME error block (a `Caused by:`
+    // line, not a new `Error:` line), so attribution sees one block — the
+    // recorded shape the runner must accept.
+    expect(stderr).toContain('[birpc] rpc is closed, cannot call "createTesters"');
+    expect(stderr).toContain('Unhandled Error');
+  });
+});
+
+describe('aborted unhandled-error shape is recoverable', () => {
+  it('allows the retry for the recorded drop', () => {
+    expect(shouldRetryOnce(recordedBrowserDrop())).toBe(true);
+  });
+
+  it('allows a both-attempts acceptance for the recorded drop', () => {
+    expect(shouldAcceptBothAttempts(recordedBrowserDrop())).toBe(true);
+  });
+
+  it('retries once and accepts the run as green when both attempts drop', async () => {
+    const messages: string[] = [];
+    let calls = 0;
+    const runner: VitestRunner = () => {
+      calls += 1;
+      return { status: 1, output: recordedBrowserDrop() };
+    };
+
+    const status = await runWithRetry(
+      ['--project', 'browser'],
+      runner,
+      (msg) => messages.push(msg),
+    );
+
+    expect(calls).toBe(2);
+    expect(status).toBe(0);
+    expect(messages.join('\n')).toContain(
+      '[vitest-runner] attempts=2 status=0 outcome=accepted-transient',
+    );
+    expect(messages.join('\n')).toContain('[transient-accepted]');
+  });
+});
+
+describe('masking guard survives the widened shape', () => {
+  it('refuses a retry when a genuine assertion block rides along with the drop', () => {
+    const output = `${recordedBrowserDrop()}\n${GENUINE_ASSERTION_BLOCK}`;
+
+    expect(shouldRetryOnce(output)).toBe(false);
+    expect(shouldAcceptBothAttempts(output)).toBe(false);
+  });
+
+  it('fails the run without retrying when a genuine failure shares the drop signature', async () => {
+    const messages: string[] = [];
+    let calls = 0;
+    const runner: VitestRunner = () => {
+      calls += 1;
+      return {
+        status: 1,
+        output: `${recordedBrowserDrop()}\n${GENUINE_ASSERTION_BLOCK}`,
+      };
+    };
+
+    const status = await runWithRetry(
+      ['--project', 'browser'],
+      runner,
+      (msg) => messages.push(msg),
+    );
+
+    expect(calls).toBe(1);
+    expect(status).toBe(1);
+    expect(messages.join('\n')).toContain(
+      '[vitest-runner] attempts=1 status=1 outcome=failed',
+    );
+    expect(messages.join('\n')).not.toContain('accepted-transient');
+  });
+
+  it('refuses a retry when the abort summary carries no attributable error block', () => {
+    // The drop signature is present but no error block relates to it, so there
+    // is nothing to attribute: fail closed rather than retry blind.
+    const output = [
+      ' Test Files   (2)',
+      '      Tests  1 passed (5)',
+      '     Errors  1 error',
+      `note: ${BROWSER_DROP_SIGNATURE}`,
+      '',
+    ].join('\n');
+
+    expect(shouldRetryOnce(output)).toBe(false);
+    expect(shouldAcceptBothAttempts(output)).toBe(false);
+  });
+
+  it('still refuses a genuine failure with no transient signature at all', () => {
+    expect(shouldRetryOnce(GENUINE_ASSERTION_BLOCK)).toBe(false);
   });
 });
 

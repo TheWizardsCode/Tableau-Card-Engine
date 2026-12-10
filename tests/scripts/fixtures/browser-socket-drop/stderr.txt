@@ -1,0 +1,32 @@
+`browser.isolate` is deprecated. Use top-level `isolate` instead.
+⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
+
+Vitest caught 1 unhandled error during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.
+
+⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯
+Error: Failed to run the test /home/rgardler/projects/tce-the-rising/.worklog/worktrees/wl-RISE-0MX4JCQJO0000ZM6-pin-face-off-badge-and-hit-attribution-r/tests/the-rising/the-rising-interaction.browser.test.ts.
+ ❯ ../../../../Tableau-Card-Engine/node_modules/vitest/dist/chunks/cli-api.CnMVyzaz.js:2639:17
+
+Caused by: Error: [vitest] Browser connection was closed while running tests. Was the page closed unexpectedly?
+ ❯ WebSocket.<anonymous> ../../../../Tableau-Card-Engine/node_modules/@vitest/browser/dist/index.js:3054:16
+ ❯ WebSocket.emit node:events:531:35
+ ❯ WebSocket.emitClose ../../../../Tableau-Card-Engine/node_modules/ws/lib/websocket.js:273:10
+ ❯ Socket.socketOnClose ../../../../Tableau-Card-Engine/node_modules/ws/lib/websocket.js:1346:15
+ ❯ Socket.emit node:events:531:35
+ ❯ TCP.<anonymous> node:net:347:12
+ ❯ TCP.callbackTrampoline node:internal/async_hooks:130:17
+
+Caused by: Error: [birpc] rpc is closed, cannot call "createTesters"
+ ❯ ../../../../Tableau-Card-Engine/node_modules/@vitest/browser/dist/index.js:2915:34
+ ❯ Proxy.$close ../../../../Tableau-Card-Engine/node_modules/@vitest/browser/dist/index.js:2914:18
+ ❯ WebSocket.<anonymous> ../../../../Tableau-Card-Engine/node_modules/@vitest/browser/dist/index.js:3054:9
+ ❯ WebSocket.emit node:events:531:35
+ ❯ WebSocket.emitClose ../../../../Tableau-Card-Engine/node_modules/ws/lib/websocket.js:273:10
+ ❯ Socket.socketOnClose ../../../../Tableau-Card-Engine/node_modules/ws/lib/websocket.js:1346:15
+ ❯ Socket.emit node:events:531:35
+ ❯ TCP.<anonymous> node:net:347:12
+ ❯ TCP.callbackTrampoline node:internal/async_hooks:130:17
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+

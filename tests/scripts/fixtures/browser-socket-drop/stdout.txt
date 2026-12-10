@@ -1,0 +1,14 @@
+
+ RUN  v4.1.11 /home/rgardler/projects/tce-the-rising/.worklog/worktrees/wl-RISE-0MX4JCQJO0000ZM6-pin-face-off-badge-and-hit-attribution-r
+
+1:32:53 PM [vite] (client) Re-optimizing dependencies because vite config has changed
+Port 63315 is in use, trying another one...
+Port 63316 is in use, trying another one...
+Port 63317 is in use, trying another one...
+
+ Test Files   (2)
+      Tests  1 passed (237)
+     Errors  1 error
+   Start at  13:32:52
+   Duration  9.91s (transform 0ms, setup 0ms, import 1.94s, tests 0ms, environment 0ms)
+

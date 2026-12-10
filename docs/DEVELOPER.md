@@ -1154,15 +1154,28 @@ Two mitigations are in place in this repository:
      `ABORTED_FILE_SUMMARY_RE` + `UNHANDLED_ERROR_SUMMARY_RE`, and the
      attribution requirement still applies
      (`failuresAreTransientOnly`), so the fail-closed direction is unchanged.
+     The recorded drop these two expressions were derived from is committed
+     **verbatim** beside the test — `tests/scripts/fixtures/browser-socket-drop/`
+     (`stdout.txt`, `stderr.txt` and a provenance `README.md` naming the source
+     cache entry `3945fcc58062dc3202d9b2b5ec423fc2`, the command and the
+     would-be-commit tree `082912b6f9ad59e0bed90f2cbcc810be5f1fd564`), and the
+     test reads those bytes from disk instead of re-synthesising the shape.
 
    The guard is unit-tested in `tests/scripts/vitest-run-with-retry.test.ts`,
    including **regression fixtures** of the recorded
    CG-0MUIMM28K001W88F failing run and the recorded
    CG-0MVNDK56G007C1U7 module-fetch incident, plus their genuine-assertion
-   counter-cases, and the consuming game repo pins the aborted
-   unhandled-error shape against the recorded RISE-0MX4QPZJN0053X0S drop in its
-   `tests/infra/` suite (it imports `scripts/vitest-run-with-retry.ts`
-   directly, so the shape cannot regress unnoticed). A genuine assertion
+   counter-cases. All three recovery shapes are pinned **here**, in the
+   repository that owns the matcher: the aborted unhandled-error shape is
+   asserted against the committed
+   `tests/scripts/fixtures/browser-socket-drop/` pair (positive path, the
+   both-attempts `accepted-transient` outcome, the genuine-`AssertionError`
+   masking guard and the no-attributable-block fail-closed case), so a
+   regression in `ABORTED_FILE_SUMMARY_RE` / `UNHANDLED_ERROR_SUMMARY_RE`
+   fails core's own suite. The consuming game repo additionally pins the same
+   recorded bytes in its `tests/infra/` suite (it imports
+   `scripts/vitest-run-with-retry.ts` directly), so neither side can regress
+   unnoticed. A genuine assertion
    failure (a `Failed Tests` block carrying
    an `AssertionError`, not the timeout) can never be retried or hidden. If the
    retry is **also** a pure transient failure of one of the two original
