@@ -23,6 +23,13 @@
  *      module-resolution regression is deterministic, so a both-attempts
  *      module-fetch run keeps the retry's own failing status, never
  *      `accepted-transient`. See CG-0MVNDK56G007C1U7.
+ *   5. Scene-boot stall — the shared `tests/helpers/waitForScene.ts` helper
+ *      rejects with `Scene "<key>" did not become active within <n>ms` when a
+ *      scene's boot is starved past its 20 s bound under host contention. It
+ *      is a plain `Error:` block, so it is only attributable if the signature
+ *      is registered. Retry-only recovery for the same reason as (4): a broken
+ *      scene boot is deterministic, so a repeat stall keeps the run red. See
+ *      CG-0MXJ3IC3600338FK.
  *
  * These tests verify the masking guard: retry is ONLY allowed when the
  * run reports all files passed AND the sole error is a transient signature
@@ -37,6 +44,7 @@ import {
   WORKER_TIMEOUT_SIGNATURE,
   BROWSER_DROP_SIGNATURE,
   MODULE_FETCH_SIGNATURE,
+  SCENE_BOOT_TIMEOUT_SIGNATURE,
   TRANSIENT_SIGNATURES,
   ACCEPTABLE_TRANSIENT_SIGNATURES,
   shouldRetryOnce,
@@ -229,6 +237,38 @@ const GENUINE_ASSERTION_AND_MODULE_FETCH_OUTPUT = [
   '      Tests  1 failed | 450 passed (451)',
 ].join('\n');
 
+/**
+ * A browser run whose only failure is a scene-boot stall: the shared
+ * `tests/helpers/waitForScene.ts` helper rejected because the scene was still
+ * not active after its 20 s bound. The rejection is printed as one `Error:`
+ * block, so it is attributable to `SCENE_BOOT_TIMEOUT_SIGNATURE`.
+ */
+const SCENE_BOOT_STALL_OUTPUT = [
+  ' FAIL  |browser (chromium)| tests/gym/GymTooltipScene.browser.test.ts > GymTooltipScene > boots',
+  'Error: Scene "GymTooltipScene" did not become active within 20000ms',
+  ' \u276f tests/helpers/waitForScene.ts:42:20',
+  '',
+  ' Test Files  1 failed | 63 passed (64)',
+  '      Tests  1 failed | 449 passed (450)',
+].join('\n');
+
+/**
+ * A genuine assertion failure reported alongside a scene-boot stall. The
+ * assertion block cannot be attributed to the transient, so the masking guard
+ * must refuse a retry — a real defect must never be masked by a coincidental
+ * stall elsewhere in the same run.
+ */
+const GENUINE_ASSERTION_AND_SCENE_BOOT_STALL_OUTPUT = [
+  ' FAIL  |browser (chromium)| tests/gym/GymTooltipScene.browser.test.ts > GymTooltipScene > boots',
+  'Error: Scene "GymTooltipScene" did not become active within 20000ms',
+  '',
+  ' FAIL  |browser (chromium)| tests/ui/CardDesign.browser.test.ts > renders the card',
+  'AssertionError: expected 1 to be 2 // Object.is equality',
+  '',
+  ' Test Files  2 failed | 62 passed (64)',
+  '      Tests  2 failed | 448 passed (450)',
+].join('\n');
+
 /** A run with genuine test failures. */
 const FAIL_OUTPUT = [
   ' Test Files  1 failed | 245 passed (246)',
@@ -413,6 +453,98 @@ describe('module fetch signature (retry-only transient)', () => {
     expect(shouldAcceptBothAttempts(TRANSIENT_OUTPUT)).toBe(true);
     expect(shouldAcceptBothAttempts(BROWSER_DROP_OUTPUT)).toBe(true);
     expect(shouldAcceptBothAttempts(INCIDENT_FAILED_FILE_OUTPUT)).toBe(true);
+  });
+});
+
+// ── Scene-boot stall signature (CG-0MXJ3IC3600338FK) ─────────
+//
+// A starved scene boot surfaces as a plain `Error: Scene "<key>" did not become
+// active within <n>ms` from tests/helpers/waitForScene.ts, so it is only
+// attributable once the helper's text is a registered signature. Recovery is
+// RETRY-ONLY: a genuinely broken scene boot is deterministic and must surface,
+// exactly like the module-fetch signature.
+
+describe('scene-boot stall signature (retry-only transient)', () => {
+  it('is a named exported constant matching the waitForScene timeout text', () => {
+    expect(SCENE_BOOT_TIMEOUT_SIGNATURE).toBe('did not become active within');
+  });
+
+  it('is retryable but NOT acceptable on both attempts', () => {
+    expect(TRANSIENT_SIGNATURES).toContain(SCENE_BOOT_TIMEOUT_SIGNATURE);
+    expect(ACCEPTABLE_TRANSIENT_SIGNATURES).not.toContain(SCENE_BOOT_TIMEOUT_SIGNATURE);
+    // The both-attempts acceptance set stays exactly the two original
+    // signatures: every retry-only signature (module fetch, scene boot) is
+    // excluded so a deterministic failure can never be accepted green.
+    expect(ACCEPTABLE_TRANSIENT_SIGNATURES).toEqual([
+      WORKER_TIMEOUT_SIGNATURE,
+      BROWSER_DROP_SIGNATURE,
+    ]);
+  });
+
+  it('attributes a failing run whose only error block is the boot stall', () => {
+    expect(failuresAreTransientOnly(SCENE_BOOT_STALL_OUTPUT)).toBe(true);
+    expect(shouldRetryOnce(SCENE_BOOT_STALL_OUTPUT)).toBe(true);
+    expect(hasTransientSignature(SCENE_BOOT_STALL_OUTPUT)).toBe(true);
+  });
+
+  it('refuses a retry when a genuine assertion accompanies the boot stall', () => {
+    expect(shouldRetryOnce(GENUINE_ASSERTION_AND_SCENE_BOOT_STALL_OUTPUT)).toBe(false);
+    expect(failuresAreTransientOnly(GENUINE_ASSERTION_AND_SCENE_BOOT_STALL_OUTPUT)).toBe(false);
+  });
+
+  it('refuses a retry when the boot-stall text appears without a failing summary', () => {
+    expect(shouldRetryOnce(`Error: Scene "X" ${SCENE_BOOT_TIMEOUT_SIGNATURE} 20000ms`)).toBe(
+      false,
+    );
+  });
+
+  it('does not accept both attempts when the stall repeats', () => {
+    expect(shouldAcceptBothAttempts(SCENE_BOOT_STALL_OUTPUT)).toBe(false);
+  });
+});
+
+describe('runWithRetry (scene-boot stall transient)', () => {
+  it('retries a boot-stall-only failing run and returns the clean retry status', async () => {
+    let calls = 0;
+    const messages: string[] = [];
+    const runner: VitestRunner = () => {
+      calls += 1;
+      return calls === 1
+        ? { status: 1, output: SCENE_BOOT_STALL_OUTPUT }
+        : { status: 0, output: PASS_OUTPUT };
+    };
+    expect(
+      await runWithRetry(['--project', 'browser'], runner, (m) => messages.push(m)),
+    ).toBe(0);
+    expect(calls).toBe(2);
+    expect(messages.join('\n')).toContain('outcome=retry-clean');
+  });
+
+  it('stays red when the stall repeats across both attempts (never accepted green)', async () => {
+    let calls = 0;
+    const messages: string[] = [];
+    const runner: VitestRunner = () => {
+      calls += 1;
+      return { status: 1, output: SCENE_BOOT_STALL_OUTPUT };
+    };
+    expect(
+      await runWithRetry(['--project', 'browser'], runner, (m) => messages.push(m)),
+    ).toBe(1);
+    expect(calls).toBe(2);
+    const joined = messages.join('\n');
+    expect(joined).toContain('outcome=retry-failed');
+    expect(joined).not.toContain('outcome=accepted-transient');
+    expect(joined).not.toContain('[transient-accepted]');
+  });
+
+  it('does not retry when a genuine assertion accompanies the stall', async () => {
+    let calls = 0;
+    const runner: VitestRunner = () => {
+      calls += 1;
+      return { status: 1, output: GENUINE_ASSERTION_AND_SCENE_BOOT_STALL_OUTPUT };
+    };
+    expect(await runWithRetry(['--project', 'browser'], runner, () => {})).toBe(1);
+    expect(calls).toBe(1);
   });
 });
 

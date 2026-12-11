@@ -44,6 +44,14 @@
  *      (`scripts/check-browser-test-env.ts`), so the constant deliberately
  *      pins the Chromium substring rather than guessing a cross-browser
  *      pattern.
+ *   5. Scene-boot stall — a scene whose `create()` phase is starved of
+ *      frames/assets under host contention never reaches the active status
+ *      inside the shared helper's bound, so `tests/helpers/waitForScene.ts`
+ *      rejects with `Scene "<key>" did not become active within <n>ms`. It is
+ *      a plain `Error:` block and therefore not attributable until this text
+ *      is registered — host contention then became a critical `test-failure`
+ *      item (CG-0MWZFKJ6Y00204EK, CG-0MXJ336UY005Q7S7) even though a re-run on
+ *      a quiet host booted normally (CG-0MXJ3IC3600338FK).
  *
  * The mitigation is at the runner level:
  *
@@ -62,11 +70,12 @@
  *     purely a post-completion teardown RPC artefact. This keeps the gate
  *     resilient when CPU contention persists across both attempts
  *     (CG-0MUF0LU4X006IXXU). This both-attempts acceptance is restricted to
- *     signatures 1 and 2: a module fetch failure (signature 4) is
- *     RETRY-ONLY recovery, because a genuine module-resolution regression
- *     (mistyped import path, deleted file, 404 on an asset module) produces
+ *     signatures 1 and 2: a module fetch failure (signature 4) and a
+ *     scene-boot stall (signature 5) are RETRY-ONLY recovery, because a
+ *     genuine module-resolution regression (mistyped import path, deleted
+ *     file, 404 on an asset module) or a genuinely broken scene boot produces
  *     the identical text deterministically and must surface
- *     (CG-0MVNDK56G007C1U7).
+ *     (CG-0MVNDK56G007C1U7, CG-0MXJ3IC3600338FK).
  *   - Never retry or accept on genuine test failures — the masking guard
  *     (shouldRetryOnce) attributes every reported failure to the transient
  *     signature before a retry is allowed.
@@ -187,6 +196,22 @@ export const MODULE_FETCH_SIGNATURE =
   'Failed to fetch dynamically imported module';
 
 /**
+ * The scene-boot stall emitted by the shared browser helper
+ * (`tests/helpers/waitForScene.ts`) when a scene is still not active once its
+ * 20 s bound elapses:
+ *
+ *   Error: Scene "<key>" did not become active within 20000ms
+ *
+ * Under host contention a scene's boot (asset decode, first `create()`) can be
+ * starved past that bound, so the helper's rejection — a plain `Error:` block,
+ * not a Vitest runner artefact — is retryable. Deliberately pinned to the
+ * helper's own wording rather than the timeout value or scene key: both vary
+ * per spec, while the phrase is the stable contract between the helper and
+ * this runner (CG-0MXJ3IC3600338FK).
+ */
+export const SCENE_BOOT_TIMEOUT_SIGNATURE = 'did not become active within';
+
+/**
  * Signatures that make a run retryable. A run is retried exactly once when
  * every reported error block is attributable to one of these.
  */
@@ -194,15 +219,17 @@ export const TRANSIENT_SIGNATURES: readonly string[] = [
   WORKER_TIMEOUT_SIGNATURE,
   BROWSER_DROP_SIGNATURE,
   MODULE_FETCH_SIGNATURE,
+  SCENE_BOOT_TIMEOUT_SIGNATURE,
 ];
 
 /**
  * Signatures whose persistence across BOTH attempts may be accepted as green
- * (CG-0MUF0LU4X006IXXU). Deliberately excludes `MODULE_FETCH_SIGNATURE`: a
- * module fetch failure is retry-only recovery, so a run poisoned by it on
- * both attempts keeps the retry's own (failing) status — a deterministic
- * module-resolution regression must never be accepted
- * (CG-0MVNDK56G007C1U7).
+ * (CG-0MUF0LU4X006IXXU). Deliberately excludes the retry-only signatures —
+ * `MODULE_FETCH_SIGNATURE` and `SCENE_BOOT_TIMEOUT_SIGNATURE` — so a run
+ * poisoned by one of them on both attempts keeps the retry's own (failing)
+ * status: a deterministic module-resolution regression or a genuinely broken
+ * scene boot must never be accepted (CG-0MVNDK56G007C1U7,
+ * CG-0MXJ3IC3600338FK).
  */
 export const ACCEPTABLE_TRANSIENT_SIGNATURES: readonly string[] = [
   WORKER_TIMEOUT_SIGNATURE,
@@ -1065,10 +1092,11 @@ export function coverageSuffix(label: RunCoverageLabel): string {
  *      `test_failure` with no test name.
  *
  * Any of `TRANSIENT_SIGNATURES` qualifies here, including
- * `MODULE_FETCH_SIGNATURE` (CG-0MVNDK56G007C1U7). Anything else — a genuine
- * assertion/original error, a missing summary, or a failure whose errors
- * cannot be attributed to the signature — returns false, so a retry can never
- * mask a real failure.
+ * `MODULE_FETCH_SIGNATURE` (CG-0MVNDK56G007C1U7) and
+ * `SCENE_BOOT_TIMEOUT_SIGNATURE` (CG-0MXJ3IC3600338FK). Anything else — a
+ * genuine assertion/original error, a missing summary, or a failure whose
+ * errors cannot be attributed to the signature — returns false, so a retry
+ * can never mask a real failure.
  */
 export function shouldRetryOnce(output: string): boolean {
   return hasTransientRecoveryShape(output, TRANSIENT_SIGNATURES);
@@ -1077,10 +1105,11 @@ export function shouldRetryOnce(output: string): boolean {
 /**
  * True when a run that already failed once may be ACCEPTED as green after the
  * retry. Same two attribution shapes as `shouldRetryOnce`, but restricted to
- * `ACCEPTABLE_TRANSIENT_SIGNATURES` (signatures 1 and 2): a module fetch
- * failure is retry-only recovery, so a both-attempts module-fetch run keeps
- * the retry's own failing status (CG-0MVNDK56G007C1U7). The behaviour for the
- * two original signatures is unchanged (CG-0MUF0LU4X006IXXU).
+ * `ACCEPTABLE_TRANSIENT_SIGNATURES` (signatures 1 and 2). The retry-only
+ * module-fetch and scene-boot-stall signatures keep the retry's own status, so
+ * a deterministic failure always surfaces (CG-0MVNDK56G007C1U7,
+ * CG-0MXJ3IC3600338FK). The behaviour for the two original signatures is
+ * unchanged (CG-0MUF0LU4X006IXXU).
  */
 export function shouldAcceptBothAttempts(output: string): boolean {
   return hasTransientRecoveryShape(output, ACCEPTABLE_TRANSIENT_SIGNATURES);
@@ -1213,10 +1242,12 @@ export function failuresAreTransientOnly(
  *      *acceptable* signature (worker RPC timeout or browser WebSocket drop),
  *      accept the run as green (exit 0). No test failure was masked — the
  *      guard attributed every reported failure to the transient signature.
- *      `MODULE_FETCH_SIGNATURE` is deliberately excluded from this
- *      acceptance (`shouldAcceptBothAttempts`): a module fetch failure is
- *      retry-only recovery, so its retry's own status stands
- *      (CG-0MVNDK56G007C1U7).
+ *      `MODULE_FETCH_SIGNATURE` and `SCENE_BOOT_TIMEOUT_SIGNATURE` are
+ *      deliberately excluded from this acceptance (`shouldAcceptBothAttempts`):
+ *      both are retry-only recovery — a deterministic module-resolution
+ *      regression or a genuinely broken scene boot reproduces identically —
+ *      so their retry's own status stands
+ *      (CG-0MVNDK56G007C1U7, CG-0MXJ3IC3600338FK).
  *
  * Opt-in coverage gate (AC 2/4 of CG-0MVL21CVM003VK5H): when `options.
  * expectedFiles` is supplied, every attempt's executed file set is captured
@@ -1314,7 +1345,8 @@ export async function runWithRetry(
   // with a transient excuse. Retry exactly once.
   warn(
     '\n[retry] Vitest transient failure (worker RPC timeout, browser connection drop, ' +
-      'or module fetch failure) detected with no attributable test failure. Retrying once...\n',
+      'module fetch failure, or scene-boot stall) detected with no attributable test ' +
+      'failure. Retrying once...\n',
   );
 
   const second = await attemptOnce();

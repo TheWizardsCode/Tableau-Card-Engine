@@ -4,6 +4,12 @@
  *
  * Default timeout is 20 000 ms to account for asset-heavy scenes
  * (50+ SVGs / WAVs) loading in headless Chromium under CI load.
+ *
+ * The timeout rejection keeps the `did not become active within` phrase: it is
+ * the contract `SCENE_BOOT_TIMEOUT_SIGNATURE` in
+ * `scripts/vitest-run-with-retry.ts` attributes on, so a starved boot is
+ * retried once instead of being triaged as a genuine regression
+ * (CG-0MXJ3IC3600338FK).
  */
 import Phaser from 'phaser';
 
@@ -39,7 +45,9 @@ export function waitForScene(
       if (Date.now() - start > timeoutMs) {
         reject(
           new Error(
-            `Scene "${sceneKey}" did not become active within ${timeoutMs}ms`,
+            `Scene "${sceneKey}" did not become active within ${timeoutMs}ms — ` +
+              'this is usually host contention (a scene boot starved of CPU/assets ' +
+              'under load), so re-run the file before treating it as a regression.',
           ),
         );
         return;

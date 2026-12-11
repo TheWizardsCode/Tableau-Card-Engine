@@ -1109,7 +1109,15 @@ Vite dev server failing to serve a test module under load, so the browser
 cannot dynamically import it — Vitest reports the file as a failed suite with
 `Error: Failed to import test file <path>` and
 `Caused by: TypeError: Failed to fetch dynamically imported module: …` (the
-Chromium text; the browser project only runs headless Chromium).
+Chromium text; the browser project only runs headless Chromium). A fourth (see
+CG-0MXJ3IC3600338FK) is a **scene-boot stall**: under host contention a Phaser
+scene can be starved past the shared helper's 20 s bound, so
+`tests/helpers/waitForScene.ts` rejects with
+`Error: Scene "<key>" did not become active within 20000ms`. It arrives as a
+plain `Error:` block rather than a runner artefact, so before that text was
+registered as a signature every such stall became a critical `test-failure`
+item (and a plan/implement cycle) even though a re-run on a quiet host booted
+normally.
 Because `scripts/run-ci-tests.sh` runs with `set -euo pipefail`,
 those non-zero exits previously aborted the CI gate after the unit/browser step.
 
@@ -1121,14 +1129,15 @@ Two mitigations are in place in this repository:
    the unit **and** browser steps in `scripts/run-ci-tests.sh` run through
    `scripts/vitest-run-with-retry.ts`, whose `shouldRetryOnce` guard recovers
    three shapes of the same contention transient (`TRANSIENT_SIGNATURES`:
-   `WORKER_TIMEOUT_SIGNATURE`, `BROWSER_DROP_SIGNATURE` and
-   `MODULE_FETCH_SIGNATURE`):
+   `WORKER_TIMEOUT_SIGNATURE`, `BROWSER_DROP_SIGNATURE`,
+   `MODULE_FETCH_SIGNATURE` and `SCENE_BOOT_TIMEOUT_SIGNATURE`):
 
    - **All-passed transient** — the reporter summary shows every file passed
      and the sole error is a transient signature
      (`[vitest-worker]: Timeout calling "onTaskUpdate"`,
-     `[vitest] Browser connection was closed while running tests`, or
-     `Failed to fetch dynamically imported module`).
+     `[vitest] Browser connection was closed while running tests`,
+     `Failed to fetch dynamically imported module`, or
+     `did not become active within`).
    - **Attributable failed-file transient** (CG-0MUIMM28K001W88F) — the
      summary reports failed files/tests, but every error block in the run
      output is the transient signature itself (`failuresAreTransientOnly`).
@@ -1163,9 +1172,10 @@ Two mitigations are in place in this repository:
 
    The guard is unit-tested in `tests/scripts/vitest-run-with-retry.test.ts`,
    including **regression fixtures** of the recorded
-   CG-0MUIMM28K001W88F failing run and the recorded
-   CG-0MVNDK56G007C1U7 module-fetch incident, plus their genuine-assertion
-   counter-cases. All three recovery shapes are pinned **here**, in the
+   CG-0MUIMM28K001W88F failing run, the recorded
+   CG-0MVNDK56G007C1U7 module-fetch incident and the `CG-0MXJ3IC3600338FK`
+   scene-boot stall, plus their genuine-assertion counter-cases. All three
+   recovery shapes are pinned **here**, in the
    repository that owns the matcher: the aborted unhandled-error shape is
    asserted against the committed
    `tests/scripts/fixtures/browser-socket-drop/` pair (positive path, the
@@ -1183,12 +1193,13 @@ Two mitigations are in place in this repository:
    accepted as green (exit 0): the guard attributed every reported failure to
    the transient signature, so there is no genuine failure to mask
    (CG-0MUF0LU4X006IXXU). That both-attempts acceptance is deliberately **not**
-   extended to `MODULE_FETCH_SIGNATURE` (`shouldAcceptBothAttempts`): a genuine
-   module-resolution regression (mistyped import path, deleted file, 404 on an
-   asset module) emits the identical text deterministically, so a both-attempts
-   module-fetch run keeps the retry's own failing status and reports
-   `outcome=retry-failed` — module fetch is retry-only recovery
-   (CG-0MVNDK56G007C1U7).
+   extended to `MODULE_FETCH_SIGNATURE` or `SCENE_BOOT_TIMEOUT_SIGNATURE`
+   (`shouldAcceptBothAttempts`): a genuine module-resolution regression
+   (mistyped import path, deleted file, 404 on an asset module) and a genuinely
+   broken scene boot both emit the identical text deterministically, so a
+   both-attempts module-fetch-or-boot-stall run keeps the retry's own failing
+   status and reports `outcome=retry-failed` — both signatures are retry-only
+   recovery (CG-0MVNDK56G007C1U7, CG-0MXJ3IC3600338FK).
 
    The runner emits a final
    `[vitest-runner] attempts=N status=S outcome=... args="..."` line after every
