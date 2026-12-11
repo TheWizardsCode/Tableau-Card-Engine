@@ -181,13 +181,33 @@ function makeEventTarget(host: {
       if (host.disabled && (type === 'click' || type === 'keydown')) return;
       for (const { handler } of [...(host._listeners[type] ?? [])]) handler(event);
       // A `bubbles: true` event continues up the node tree exactly like a real
-      // DOM dispatch (`document`/`window` have no `parentNode`, so the walk
-      // stops there). Events without `bubbles` stay local, so every existing
-      // single-node assertion is unaffected (CG-0MX2ELM1O0084CHG AC4).
+      // DOM dispatch, then on to the owner document and its window — which is
+      // where Phaser's window-level input listeners live. Events without
+      // `bubbles` stay local, so every existing single-node assertion is
+      // unaffected (CG-0MX2ELM1O0084CHG AC4).
+      const bubblingEvent = event as
+        | { bubbles?: boolean; cancelBubble?: boolean }
+        | null;
+      if (bubblingEvent?.bubbles !== true) return;
+      // `stopPropagation()` sets the legacy `cancelBubble` flag on a real DOM
+      // `Event`, so an event the overlay consumed goes no further — that is
+      // what makes "never reaches `window`" a real assertion rather than a
+      // vacuous one (CG-0MXGTEAXF006334J AC1).
+      if (bubblingEvent.cancelBubble === true) return;
       const parent = host.parentNode;
-      if ((event as { bubbles?: boolean } | null)?.bubbles === true && parent?.emit) {
+      if (parent?.emit) {
         parent.emit(type, event);
+        return;
       }
+      // The node tree ends at the document body; the owner document and its
+      // window are the last two hops of a real dispatch.
+      const ownerDocument = (host as { _ownerDocument?: any })._ownerDocument;
+      if (ownerDocument?.emit) {
+        ownerDocument.emit(type, event);
+        return;
+      }
+      const ownerWindow = (host as { _ownerWindow?: any })._ownerWindow;
+      if (ownerWindow?.emit) ownerWindow.emit(type, event);
     },
   };
 }
@@ -341,6 +361,41 @@ function makeContextMenuEvent(): any {
   return event;
 }
 
+/**
+ * A synthetic press/release event with a real `defaultPrevented` flag, a real
+ * propagation-stop flag (`stopPropagation()` sets the legacy `cancelBubble`,
+ * exactly like a DOM `Event`) and `bubbles: true`, so the fake targets walk it
+ * up to `window` the way a real dispatch does.
+ *
+ * The `target` is explicit because the overlay guards on `root.contains(target)`
+ * — a bare `emit` on a node does not populate it the way the DOM would.
+ */
+function makePressEvent(
+  target: any,
+  type:
+    | 'mousedown'
+    | 'mouseup'
+    | 'touchstart'
+    | 'touchend'
+    | 'touchcancel' = 'mousedown',
+): any {
+  const event: any = {
+    type,
+    target,
+    bubbles: true,
+    cancelable: true,
+    defaultPrevented: false,
+    cancelBubble: false,
+  };
+  event.preventDefault = (): void => {
+    event.defaultPrevented = true;
+  };
+  event.stopPropagation = (): void => {
+    event.cancelBubble = true;
+  };
+  return event;
+}
+
 /** A fake canvas element — the `contextmenu` suppression target. */
 function makeFakeCanvas(): any {
   const canvas: any = { _listeners: {} as Record<string, StoredListener[]> };
@@ -379,6 +434,9 @@ function makeHarness(options: {
 } = {}): ViewHarness {
   const doc = makeFakeDocument();
   const win = makeFakeWindow();
+  // A real `document` bubbles to its window; the fake needs the link so a
+  // window-level listener is genuinely on the dispatch path.
+  doc._ownerWindow = win;
   const calls: string[] = [];
   const onAction = vi.fn((_actionId: string, _action: ContextMenuAction) => {
     calls.push('action');
@@ -503,6 +561,123 @@ describe('ContextMenuView', () => {
     expect(h.view.isOpen).toBe(true); // suppressed, not dismissed
     expect(h.onDismiss).not.toHaveBeenCalled();
     expect(h.onAction).not.toHaveBeenCalled();
+  });
+
+  // ── Overlay press/release consumption (CG-0MXGTEAXF006334J) ─────────
+
+  it('consumes a mouse press and release inside the open overlay before window (AC1)', () => {
+    const h = makeHarness();
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
+    h.view.show(CONTENT, 10, 10);
+
+    const onWindowPress = vi.fn();
+    h.win.addEventListener('mousedown', onWindowPress);
+    h.win.addEventListener('mouseup', onWindowPress);
+
+    // The entry button and the root's own padding surface are both "inside".
+    for (const node of [h.entries()[0], h.root]) {
+      const press = makePressEvent(node, 'mousedown');
+      node.emit('mousedown', press);
+      expect(press.defaultPrevented).toBe(true);
+      expect(press.cancelBubble).toBe(true);
+
+      const release = makePressEvent(node, 'mouseup');
+      node.emit('mouseup', release);
+      expect(release.defaultPrevented).toBe(true);
+      expect(release.cancelBubble).toBe(true);
+    }
+
+    // Phaser's window-level MouseManager never saw the press ...
+    expect(onWindowPress).not.toHaveBeenCalled();
+    // ... and the menu stays open: consuming a press is not a dismissal.
+    expect(h.view.isOpen).toBe(true);
+    expect(h.onDismiss).not.toHaveBeenCalled();
+  });
+
+  it('leaves an outside press untouched and still dismisses exactly once (AC2)', () => {
+    const h = makeHarness();
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
+    h.view.show(CONTENT, 10, 10);
+
+    const outside = makeFakeNode('div');
+    h.doc.body.appendChild(outside); // a real node in the document tree
+    const onWindowPress = vi.fn();
+    h.win.addEventListener('mousedown', onWindowPress);
+    h.win.addEventListener('mouseup', onWindowPress);
+
+    const press = makePressEvent(outside, 'mousedown');
+    outside.emit('mousedown', press);
+    const release = makePressEvent(outside, 'mouseup');
+    outside.emit('mouseup', release);
+
+    expect(press.defaultPrevented).toBe(false);
+    expect(press.cancelBubble).toBe(false);
+    expect(onWindowPress).toHaveBeenCalledTimes(2);
+
+    // The document-capture `pointerdown` that owns outside-press dismissal is
+    // untouched, and fires exactly once.
+    h.doc.emit('pointerdown', { target: outside });
+    expect(h.view.isOpen).toBe(false);
+    expect(h.onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('never consumes a press while the menu is closed (AC2)', () => {
+    const h = makeHarness();
+
+    const press = makePressEvent(h.root, 'mousedown');
+    h.root.emit('mousedown', press);
+
+    expect(press.defaultPrevented).toBe(false);
+    expect(press.cancelBubble).toBe(false);
+  });
+
+  it('a press/release/click sequence on an entry still chooses exactly one action (AC3)', () => {
+    const h = makeHarness();
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
+    h.view.show(CONTENT, 10, 10);
+    const entry = h.entries()[0];
+
+    entry.emit('mousedown', makePressEvent(entry, 'mousedown'));
+    entry.emit('mouseup', makePressEvent(entry, 'mouseup'));
+    // The browser derives the click from that press; the consumption guard must
+    // leave it alone so exactly one action is dispatched.
+    entry.emit('click', { preventDefault: vi.fn(), target: entry });
+
+    expect(h.onAction).toHaveBeenCalledTimes(1);
+    expect(h.onAction.mock.calls[0][0]).toBe('inspect');
+    expect(h.view.isOpen).toBe(false);
+    expect(h.calls).toEqual(['action', 'dismiss']);
+  });
+
+  it('stops touch propagation inside the overlay without suppressing the click (AC5)', () => {
+    const h = makeHarness();
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
+    h.view.show(CONTENT, 10, 10);
+    const entry = h.entries()[0];
+
+    const onWindowTouch = vi.fn();
+    const touchTypes = ['touchstart', 'touchend', 'touchcancel'] as const;
+    for (const type of touchTypes) h.win.addEventListener(type, onWindowTouch);
+
+    for (const type of touchTypes) {
+      const touch = makePressEvent(entry, type);
+      entry.emit(type, touch);
+      expect(touch.cancelBubble, `${type} propagated to window`).toBe(true);
+      // Never `preventDefault` a touch event: it would suppress the click the
+      // browser derives from the tap, re-breaking the menu on touch devices.
+      expect(touch.defaultPrevented, `${type} was default-prevented`).toBe(false);
+    }
+
+    expect(onWindowTouch).not.toHaveBeenCalled();
+
+    // The derived click still chooses exactly one action.
+    entry.emit('click', { preventDefault: vi.fn(), target: entry });
+    expect(h.onAction).toHaveBeenCalledTimes(1);
+    expect(h.view.isOpen).toBe(false);
   });
 
   it('an entry press still picks the action when the overlay is open (no regression)', () => {
@@ -726,8 +901,18 @@ describe('ContextMenuView', () => {
 
   it('destroy() removes the root, the entries and every registered listener', () => {
     const h = makeHarness();
+    h.root.offsetWidth = 120;
+    h.root.offsetHeight = 80;
     h.view.show(CONTENT, 10, 10);
     expect(h.root._listeners['contextmenu']).toHaveLength(1);
+    // The press/release consumption guard is part of the root's lifecycle.
+    expect(h.root._listeners['mousedown']).toHaveLength(1);
+    expect(h.root._listeners['mouseup']).toHaveLength(1);
+    expect(h.root._listeners['touchstart']).toHaveLength(1);
+    expect(h.root._listeners['touchend']).toHaveLength(1);
+    expect(h.root._listeners['touchcancel']).toHaveLength(1);
+    expect(h.root._listeners['mousedown'][0].capture).toBe(false); // bubble phase
+    const entry = h.entries()[0];
 
     h.view.destroy();
 
@@ -736,8 +921,21 @@ describe('ContextMenuView', () => {
     expect(h.doc.body.children).toHaveLength(0);
     expect(h.entries().every((e: any) => e.parentNode === null)).toBe(true);
 
-    // The overlay's own native-menu suppression is removed with the node.
+    // The overlay's own native-menu suppression and every press/release guard
+    // are removed with the node.
     expect(h.root._listeners['contextmenu']).toHaveLength(0);
+    for (const type of ['mousedown', 'mouseup', 'touchstart', 'touchend', 'touchcancel']) {
+      expect(h.root._listeners[type], `${type} survived teardown`).toHaveLength(0);
+    }
+
+    // A press on the (already detached) root and entry is no longer consumed
+    // after teardown: the guard did not survive the node it lived on.
+    for (const node of [h.root, entry]) {
+      const afterTeardownPress = makePressEvent(node, 'mousedown');
+      node.emit('mousedown', afterTeardownPress);
+      expect(afterTeardownPress.defaultPrevented).toBe(false);
+      expect(afterTeardownPress.cancelBubble).toBe(false);
+    }
 
     // No registered listener survives: firing each path does nothing.
     h.doc.emit('pointerdown', { target: makeFakeNode('div') });

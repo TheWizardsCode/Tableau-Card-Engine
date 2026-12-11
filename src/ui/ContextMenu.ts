@@ -460,6 +460,55 @@ export class ContextMenuView {
     event.preventDefault();
   };
 
+  /**
+   * Consume a mouse press/release that lands inside the open overlay.
+   *
+   * Phaser's `MouseManager` installs **window-level** `mousedown`/`mouseup`
+   * handlers (`input.windowEvents` defaults to `true`) that process events whose
+   * `target` is not the canvas, and skip them only when
+   * `event.defaultPrevented` is already set. This menu is a body-level overlay
+   * above the canvas, so an unconsumed press is hit-tested against the game
+   * world at the pointer's coordinates and lands on whatever sits behind the
+   * menu — selecting it, and (because that pass-through completes
+   * synchronously) repainting the board, which dismisses the menu before the
+   * entry's own `click` runs and silently loses the chosen action
+   * (CG-0MXGTEAXF006334J, extracted from RISE-0MX4IYV2L0004ZHG).
+   *
+   * The listener sits on the root in the **bubble** phase, so it runs after the
+   * entry's own handlers but before the event reaches `document`/`window`:
+   * `preventDefault()` is what Phaser's window handlers check, and
+   * `stopPropagation()` keeps the press out of every other window-level input
+   * listener. The `click` the browser derives afterwards is left alone, so the
+   * chosen entry still dispatches exactly once.
+   *
+   * Registered for the view's lifetime in the constructor and removed in
+   * {@link destroy} — the same lifecycle as the root `contextmenu` guard.
+   */
+  private readonly handleRootPress = (event: Event): void => {
+    if (!this.open) return;
+    const target = event.target as Node | null;
+    if (!this.root || !target || !this.root.contains(target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  /**
+   * Keep a touch press/release inside the open overlay away from `window`.
+   *
+   * Parity for the touch/pen long-press open route: `TouchManager` installs the
+   * same window-level handlers as `MouseManager`. Only propagation is stopped —
+   * **never** `preventDefault`, which would suppress the `click` the browser
+   * derives from the tap and re-break entry selection on touch devices (the
+   * tutorial-tooltip precedent, `docs/DEVELOPER.md` § *Tutorial tooltip input
+   * routing*).
+   */
+  private readonly handleRootTouch = (event: Event): void => {
+    if (!this.open) return;
+    const target = event.target as Node | null;
+    if (!this.root || !target || !this.root.contains(target)) return;
+    event.stopPropagation();
+  };
+
   constructor(options: ContextMenuViewOptions) {
     this.onAction = options.onAction;
     this.onDismiss = options.onDismiss;
@@ -529,6 +578,14 @@ export class ContextMenuView {
     this.actionsNode = actionsNode;
 
     root.addEventListener('contextmenu', this.handleRootContextMenu);
+    // Press/release on the overlay's own surface is consumed in the bubble
+    // phase so Phaser's window-level mouse/touch handlers cannot hit-test it
+    // through to the game world beneath (CG-0MXGTEAXF006334J).
+    root.addEventListener('mousedown', this.handleRootPress);
+    root.addEventListener('mouseup', this.handleRootPress);
+    root.addEventListener('touchstart', this.handleRootTouch);
+    root.addEventListener('touchend', this.handleRootTouch);
+    root.addEventListener('touchcancel', this.handleRootTouch);
     this.doc.addEventListener('pointerdown', this.handlePointerDown, true);
     this.doc.addEventListener('keydown', this.handleKeyDown);
     this.doc.addEventListener('visibilitychange', this.handleVisibilityChange);
@@ -649,6 +706,11 @@ export class ContextMenuView {
     }
     this.win?.removeEventListener('blur', this.handleWindowBlur);
     this.root?.removeEventListener('contextmenu', this.handleRootContextMenu);
+    this.root?.removeEventListener('mousedown', this.handleRootPress);
+    this.root?.removeEventListener('mouseup', this.handleRootPress);
+    this.root?.removeEventListener('touchstart', this.handleRootTouch);
+    this.root?.removeEventListener('touchend', this.handleRootTouch);
+    this.root?.removeEventListener('touchcancel', this.handleRootTouch);
 
     for (const node of this.actionNodes) node.remove();
     this.actionNodes = [];

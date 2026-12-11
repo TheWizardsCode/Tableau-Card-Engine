@@ -25,6 +25,11 @@
  *   - the opt-in touch/pen long-press path: a held touch on the fort opens
  *     exactly one menu at the press point (~500 ms, none before), and a hold
  *     on empty board (a resolver miss) opens none
+ *   - a press/release on a menu **entry positioned over the interactive
+ *     fort** is consumed by the overlay: both mouse halves are
+ *     `defaultPrevented`, Phaser's input layer records no gesture for it, the
+ *     demo state beneath is unchanged and the chosen action still dispatches
+ *     exactly once (CG-0MXGTEAXF006334J AC6)
  *
  * @module tests/gym/GymContextMenu.browser.test
  */
@@ -178,6 +183,86 @@ function waitPastHold(): Promise<void> {
 /** The menu's entry buttons, in model order. */
 function menuEntries(menu: HTMLElement): HTMLButtonElement[] {
   return Array.from(menu.querySelectorAll('button[role="menuitem"]'));
+}
+
+/** Yield to the event loop so Phaser can finish any queued input work. */
+function settlePointer(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/**
+ * Record every pointer gesture Phaser's input layer processes.
+ *
+ * A press on a body-level overlay reaches Phaser through its **window**
+ * listeners and is reported as a `pointerdownoutside` / `pointerupoutside`
+ * gesture (the DOM target is the overlay, not the canvas), so all four event
+ * kinds are recorded. An empty list after a menu press is the direct proof
+ * that the overlay consumed its own press (CG-0MXGTEAXF006334J AC6).
+ */
+function recordGameGestures(scene: GymContextMenuScene): {
+  readonly seen: string[];
+  stop(): void;
+} {
+  const seen: string[] = [];
+  const listeners = (
+    ['pointerdown', 'pointerup', 'pointerdownoutside', 'pointerupoutside'] as const
+  ).map((type) => {
+    const handler = (): void => {
+      seen.push(type);
+    };
+    scene.input.on(type, handler);
+    return { type, handler };
+  });
+  return {
+    seen,
+    stop: () => {
+      for (const { type, handler } of listeners) scene.input.off(type, handler);
+    },
+  };
+}
+
+/**
+ * Dispatch a REAL primary-button press → release → click on `element`, the way
+ * a browser does for a physical click, at the supplied client coordinates.
+ *
+ * The coordinates are what Phaser's window-level handlers hit-test the game
+ * world with, so they are set to the point over the fort the entry covers.
+ * Returns the mouse halves so the spec can assert they were consumed.
+ */
+async function pressElement(
+  element: HTMLElement,
+  clientX: number,
+  clientY: number,
+): Promise<{ down: MouseEvent; up: MouseEvent }> {
+  const base = {
+    clientX,
+    clientY,
+    button: 0,
+    bubbles: true,
+    cancelable: true,
+    view: window,
+  } as const;
+  const pointer = {
+    ...base,
+    pointerId: 1,
+    pointerType: 'mouse',
+    isPrimary: true,
+  } as const;
+
+  element.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
+  const down = new MouseEvent('mousedown', { ...base, buttons: 1 });
+  element.dispatchEvent(down);
+  await settlePointer();
+
+  element.dispatchEvent(new PointerEvent('pointerup', { ...pointer, buttons: 0 }));
+  const up = new MouseEvent('mouseup', { ...base, buttons: 0 });
+  element.dispatchEvent(up);
+  await settlePointer();
+
+  element.dispatchEvent(new MouseEvent('click', { ...base, buttons: 0 }));
+  await settlePointer();
+
+  return { down, up };
 }
 
 describe('GymContextMenuScene secondary-button path', () => {
@@ -497,6 +582,46 @@ describe('GymContextMenuScene secondary-button path', () => {
     expect(dispatchedRoot).toBe(false);
     expect(rootHit.defaultPrevented).toBe(true);
     expect(scene.contextMenu.isOpen).toBe(true);
+  });
+
+  it('a press on a menu entry positioned over the fort never clicks through (AC6)', async () => {
+    // The shared view is a body-level overlay: without an input guard, the
+    // press that selects an entry also reaches Phaser's window-level
+    // MouseManager, which hit-tests the game world at the pointer and lands on
+    // the fort behind the menu.
+    const boot = await bootScene();
+    game = boot.game;
+    const scene = boot.scene;
+
+    const point = dispatchSecondaryPress(
+      boot.canvas,
+      scene.targetAnchor.x,
+      scene.targetAnchor.y,
+      2,
+    );
+    expect(scene.contextMenu.isOpen).toBe(true);
+
+    const menu = findOpenMenu();
+    expect(menu).not.toBeNull();
+    const attack = menuEntries(menu!).find((b) => b.textContent === ATTACK_ENTRY_LABEL);
+    expect(attack).toBeDefined();
+
+    const fortBefore = { x: scene.targetAnchor.x, y: scene.targetAnchor.y };
+    const gestures = recordGameGestures(scene);
+    const press = await pressElement(attack!, point.clientX, point.clientY);
+    gestures.stop();
+
+    // Both halves of the press were consumed before they reached `window` ...
+    expect(press.down.defaultPrevented, 'mousedown on the entry reached Phaser').toBe(true);
+    expect(press.up.defaultPrevented, 'mouseup on the entry reached Phaser').toBe(true);
+    // ... so the input layer processed no gesture at all for it ...
+    expect(gestures.seen, 'Phaser processed a gesture for the menu press').toEqual([]);
+    // ... the interactive fort beneath the menu is untouched ...
+    expect(scene.targetAnchor).toEqual(fortBefore);
+    // ... and the chosen action still dispatched exactly once.
+    expect(scene.dispatchedActions).toEqual(['attack']);
+    expect(scene.contextMenu.isOpen).toBe(false);
+    expect(findOpenMenu()).toBeNull();
   });
 
   it('the scene repaint path dismisses an open menu without dispatching (AC4)', async () => {
