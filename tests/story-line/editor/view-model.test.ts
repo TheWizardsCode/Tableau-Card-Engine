@@ -80,8 +80,24 @@ function syntheticManifest(): StorylineManifest {
         isChoice: true,
         optionCount: 2,
         options: [
-          { label: 'go', successorIds: ['b'], effectPolicy: 'apply' },
-          { label: 'stop', successorIds: [], effectPolicy: 'skip' },
+          {
+            label: 'go',
+            successorIds: ['b'],
+            effectPolicy: 'apply',
+            cost: { coins: 5 },
+            extraEffect: { reputation: 2 },
+            conditionalSuccessors: [
+              { when: { field: 'coins', op: '>=', value: 10 }, successorId: 'b' },
+            ],
+          },
+          {
+            label: 'stop',
+            successorIds: [],
+            effectPolicy: 'skip',
+            cost: null,
+            extraEffect: null,
+            conditionalSuccessors: [],
+          },
         ],
         effect: 'Alpha happens.',
         impact: '+1 alpha',
@@ -94,7 +110,16 @@ function syntheticManifest(): StorylineManifest {
         storylineTitle: 'Arc A',
         isChoice: true,
         optionCount: 1,
-        options: [{ label: 'back', successorIds: ['a'], effectPolicy: 'apply' }],
+        options: [
+          {
+            label: 'back',
+            successorIds: ['a'],
+            effectPolicy: 'apply',
+            cost: null,
+            extraEffect: null,
+            conditionalSuccessors: [],
+          },
+        ],
         effect: 'Beta follows.',
         impact: '',
         fields: {},
@@ -238,6 +263,32 @@ describe('buildEditorViewModel — read-only fidelity (diff against the manifest
       ['Repair', 'gym-story-ignore', 'Neglected Roads'],
       ['Celebrate', 'gym-story-invest', 'Public Investment'],
     ]);
+  });
+
+  it('projects each option’s cost, extra effect and conditional successors onto its links', () => {
+    const viewModel = buildEditorViewModel(syntheticManifest());
+    const alpha = viewModel.nodes.find((node) => node.id === 'a');
+    expect(alpha).toBeDefined();
+
+    const go = alpha?.successors.find((link) => link.label === 'go');
+    expect(go).toMatchObject({
+      targetId: 'b',
+      cost: { coins: 5 },
+      extraEffect: { reputation: 2 },
+      conditionalSuccessors: [
+        { when: { field: 'coins', op: '>=', value: 10 }, successorId: 'b' },
+      ],
+      annotation: 'cost coins 5 · +reputation 2 · when coins >= 10 → Beta',
+    });
+
+    const stop = alpha?.successors.find((link) => link.label === 'stop');
+    expect(stop).toMatchObject({
+      targetId: null,
+      cost: null,
+      extraEffect: null,
+      conditionalSuccessors: [],
+      annotation: '',
+    });
   });
 
   it('is deterministic: the same manifest always produces the same view model', () => {

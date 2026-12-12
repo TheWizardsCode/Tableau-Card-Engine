@@ -104,7 +104,14 @@
     },
     "option": {
       "type": "object",
-      "required": ["label", "successorIds", "effectPolicy"],
+      "required": [
+        "label",
+        "successorIds",
+        "effectPolicy",
+        "cost",
+        "extraEffect",
+        "conditionalSuccessors"
+      ],
       "additionalProperties": false,
       "description": "One labelled player option of a choice node.",
       "properties": {
@@ -118,6 +125,56 @@
           "type": "string",
           "enum": ["apply", "skip"],
           "description": "Whether the source card's own effect applies when this option is chosen."
+        },
+        "cost": {
+          "anyOf": [
+            { "$ref": "#/definitions/resourceDelta" },
+            { "type": "null" }
+          ],
+          "description": "Declared affordability cost, keyed by resource (keys sorted for determinism); null when the option declares none."
+        },
+        "extraEffect": {
+          "anyOf": [
+            { "$ref": "#/definitions/resourceDelta" },
+            { "type": "null" }
+          ],
+          "description": "Declared resource gain applied on resolution, keyed by resource (keys sorted for determinism); null when the option declares none."
+        },
+        "conditionalSuccessors": {
+          "type": "array",
+          "description": "Ordered declarative successor rules (first match wins at resolution time; they consume no RNG draw). Empty when the option declares none.",
+          "items": { "$ref": "#/definitions/conditionalSuccessor" }
+        }
+      }
+    },
+    "resourceDelta": {
+      "type": "object",
+      "description": "Sparse declarative resource delta keyed by resource name; generated output sorts the keys.",
+      "additionalProperties": { "type": "number" }
+    },
+    "conditionalSuccessor": {
+      "type": "object",
+      "required": ["when", "successorId"],
+      "additionalProperties": false,
+      "description": "One ordered state-conditional successor rule.",
+      "properties": {
+        "when": {
+          "type": "object",
+          "required": ["field", "op", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "field": { "type": "string", "minLength": 1, "description": "Declared resource the condition tests." },
+            "op": {
+              "type": "string",
+              "enum": [">=", "<=", ">", "<", "=="],
+              "description": "Comparison applied between the current resource and the threshold value."
+            },
+            "value": { "type": "number", "description": "Numeric threshold the current resource is compared against." }
+          }
+        },
+        "successorId": {
+          "type": ["string", "null"],
+          "description": "Base card id pushed when the rule matches; null ends the chain."
         }
       }
     },

@@ -61,7 +61,10 @@
           "successorIds": [
             "le-i-open"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "The Loom completes; the drowned homeland returns and the survey never happened.",
@@ -83,14 +86,24 @@
           "successorIds": [
             "le-i-transmit"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "charge": 1
+          },
+          "extraEffect": {
+            "goodwill": 2
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Stay silent",
           "successorIds": [
             "le-i-silent"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "The log is a warning nobody has read and the Loom has already read it.",
@@ -111,14 +124,24 @@
           "successorIds": [
             "le-i-log"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "stores": 1
+          },
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Rally the survey crew",
           "successorIds": [
             "le-i-rally"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": {
+            "morale": 1
+          },
+          "conditionalSuccessors": []
         }
       ],
       "effect": "A volume of space stops having happened and the ship's charts forget it with it.",
@@ -139,14 +162,24 @@
           "successorIds": [
             "le-i-transmit"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": {
+            "morale": 1
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Turn for the muster",
           "successorIds": [
             "le-i-silent"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "stores": 1
+          },
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "A crew member's home port never existed; they remember it anyway.",
@@ -167,14 +200,22 @@
           "successorIds": [
             "le-ii-shelter"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "morale": 1
+          },
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Push deeper",
           "successorIds": [
             "le-ii-derelict"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "The survey continues and the crew stops asking about the berth that never was.",
@@ -195,14 +236,22 @@
           "successorIds": [
             "le-ii-shelter"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Push deeper",
           "successorIds": [
             "le-ii-derelict"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": {
+            "stores": 1
+          },
+          "conditionalSuccessors": []
         }
       ],
       "effect": "The warning is answered by nobody who can still be answered.",
@@ -223,14 +272,22 @@
           "successorIds": [
             "le-ii-sabotage"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "goodwill": 3
+          },
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Keep the bargain",
           "successorIds": [
             "le-ii-keep"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "The terms are a promise with a clause quietly removed.",
@@ -251,14 +308,24 @@
           "successorIds": [
             "le-ii-salvage"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "hull": 1
+          },
+          "extraEffect": {
+            "stores": 2
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Leave it be",
           "successorIds": [
             "le-ii-offer"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "A hull with no crew and a full locker drifting since before the chart.",
@@ -279,7 +346,12 @@
           "successorIds": [
             "le-iii-approach"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": {
+            "charge": 1
+          },
+          "conditionalSuccessors": []
         }
       ],
       "effect": "The bargain holds and the ship is spared something older is spent instead.",
@@ -300,21 +372,34 @@
           "successorIds": [
             "le-ii-bargain"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": {
+            "stores": 1
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Refuse him",
           "successorIds": [
             "le-ii-refuse"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": {
+            "morale": 1
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Abandon the voyage",
           "successorIds": [
             "le-end-abandon"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "Vane offers the ship's survival for one more revision of the world.",
@@ -335,14 +420,26 @@
           "successorIds": [
             "le-iii-approach"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": {
+            "goodwill": 2
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Side with the crew",
           "successorIds": [
             "le-iii-approach"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "morale": 1
+          },
+          "extraEffect": {
+            "stores": 1
+          },
+          "conditionalSuccessors": []
         }
       ],
       "effect": "The captain refuses Vane and the crew must choose what refusing costs.",
@@ -364,14 +461,31 @@
             "le-iii-approach",
             "le-iii-ahead"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "charge",
+                "op": ">=",
+                "value": 2
+              },
+              "successorId": "le-iii-ahead"
+            }
+          ]
         },
         {
           "label": "Follow the unravelling",
           "successorIds": [
             "le-iii-approach"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": {
+            "charge": 1
+          },
+          "conditionalSuccessors": []
         }
       ],
       "effect": "A revision comes apart and the Loom's core is briefly unguarded.",
@@ -392,14 +506,26 @@
           "successorIds": [
             "le-ii-offer"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "goodwill": 2
+          },
+          "extraEffect": {
+            "stores": 1
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Share the berth",
           "successorIds": [
             "le-ii-offer"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": {
+            "goodwill": 1
+          },
+          "conditionalSuccessors": []
         }
       ],
       "effect": "The ally who guided you here asks only to keep their berth.",
@@ -420,14 +546,24 @@
           "successorIds": [
             "le-ii-offer"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": {
+            "morale": 1
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Strip the derelict",
           "successorIds": [
             "le-ii-salvage"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "hull": 1
+          },
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "Systems fail one at a time and the Loom's voice arrives on every band.",
@@ -448,14 +584,24 @@
           "successorIds": [
             "le-iii-approach"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": {
+            "charge": 2
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Hit the core now",
           "successorIds": [
             "le-end-ram"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "hull": 2
+          },
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "The ship arrives before the revision closes and a charge is already spooling.",
@@ -476,21 +622,34 @@
           "successorIds": [
             "le-end-reset"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Unwrite the Loom",
           "successorIds": [
             "le-end-quiet"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "charge": 2
+          },
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Ram the core",
           "successorIds": [
             "le-end-ram"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "hull": 3
+          },
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "The Loom's core is a room that remembers every version of you.",

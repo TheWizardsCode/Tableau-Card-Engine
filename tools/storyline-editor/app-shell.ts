@@ -336,7 +336,9 @@ export function mountEditorShell(
       const policy = link.effectPolicy === 'apply' ? 'effect applies' : 'effect skipped';
       const random = link.random ? ` · random ${link.candidateIndex + 1}` : '';
       const cycle = link.cycle ? ' · cycle' : '';
-      item.textContent = `${link.label} → ${link.targetName} (${policy}${random}${cycle})`;
+      const modifiers = link.annotation ? ` · ${link.annotation}` : '';
+      item.dataset.linkAnnotation = link.annotation;
+      item.textContent = `${link.label} → ${link.targetName} (${policy}${random}${cycle}${modifiers})`;
       links.append(item);
     }
     links.hidden = node.successors.length === 0;

@@ -928,10 +928,16 @@ input card order, which is what makes `--check` a safe drift guard.
 Manifest shape: `{ version, source, gameId, storylineIds, nodes, edges, cycles }`,
 where a node carries the derived story-line fields plus `impact` and `fields`
 (every game column), and an edge carries `from`, `label`, `to`, `random`,
-`candidateIndex`, `cycle` and `effectPolicy`. A terminal option becomes one
-`to: null` edge; every candidate of a multi-candidate option becomes its own
-`random` edge. Cycles are a first-class shape: they are reported and their
-edges marked, never treated as an error by the builder.
+`candidateIndex`, `cycle` and `effectPolicy`. Each node option carries its
+`label`, `successorIds`, `effectPolicy` and its declarative mechanics:
+`cost` and `extraEffect` (resource deltas with keys sorted for determinism,
+`null` when the option declares none) and the ordered
+`conditionalSuccessors` rules (`when` + `successorId`, empty when none), with
+conditional successor ids base-id normalised exactly like the candidate list.
+A terminal option becomes one `to: null` edge; every candidate of a
+multi-candidate option becomes its own `random` edge. Cycles are a first-class
+shape: they are reported and their edges marked, never treated as an error by
+the builder.
 
 The generated manifest validates against
 [`schemas/story-line-manifest.schema.json`](../../schemas/story-line-manifest.schema.json)

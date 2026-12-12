@@ -37,12 +37,18 @@
           "successorIds": [
             "gym-story-end"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Let it be",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "Lose 80 coins",
@@ -68,12 +74,18 @@
           "successorIds": [
             "gym-story-end"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Double down",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "Gain 120 coins",
@@ -99,14 +111,33 @@
           "successorIds": [
             "gym-story-invest"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 5
+          },
+          "extraEffect": {
+            "reputation": 2
+          },
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "coins",
+                "op": ">=",
+                "value": 100
+              },
+              "successorId": "gym-story-end"
+            }
+          ]
         },
         {
           "label": "Ignore",
           "successorIds": [
             "gym-story-ignore"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "effect": "Lose 50 coins in expenses for the meeting.",

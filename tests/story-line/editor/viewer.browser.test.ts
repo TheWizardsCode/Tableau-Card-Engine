@@ -81,9 +81,32 @@ function syntheticManifest(): StorylineManifest {
         isChoice: true,
         optionCount: 3,
         options: [
-          { label: 'go', successorIds: ['b'], effectPolicy: 'apply' },
-          { label: 'split', successorIds: ['b', 'c'], effectPolicy: 'skip' },
-          { label: 'stop', successorIds: [], effectPolicy: 'apply' },
+          {
+            label: 'go',
+            successorIds: ['b'],
+            effectPolicy: 'apply',
+            cost: { coins: 5 },
+            extraEffect: { reputation: 2 },
+            conditionalSuccessors: [
+              { when: { field: 'coins', op: '>=', value: 10 }, successorId: 'b' },
+            ],
+          },
+          {
+            label: 'split',
+            successorIds: ['b', 'c'],
+            effectPolicy: 'skip',
+            cost: null,
+            extraEffect: null,
+            conditionalSuccessors: [],
+          },
+          {
+            label: 'stop',
+            successorIds: [],
+            effectPolicy: 'apply',
+            cost: null,
+            extraEffect: null,
+            conditionalSuccessors: [],
+          },
         ],
         effect: 'Alpha happens.',
         impact: '',
@@ -96,7 +119,16 @@ function syntheticManifest(): StorylineManifest {
         storylineTitle: 'Arc A',
         isChoice: true,
         optionCount: 1,
-        options: [{ label: 'back', successorIds: ['a'], effectPolicy: 'apply' }],
+        options: [
+          {
+            label: 'back',
+            successorIds: ['a'],
+            effectPolicy: 'apply',
+            cost: null,
+            extraEffect: null,
+            conditionalSuccessors: [],
+          },
+        ],
         effect: 'Beta follows.',
         impact: '',
         fields: {},
@@ -154,7 +186,16 @@ function tallManifest(count: number): StorylineManifest {
     optionCount: index < count - 1 ? 1 : 0,
     options:
       index < count - 1
-        ? [{ label: 'next', successorIds: [`t${index + 1}`], effectPolicy: 'apply' as const }]
+        ? [
+            {
+              label: 'next',
+              successorIds: [`t${index + 1}`],
+              effectPolicy: 'apply' as const,
+              cost: null,
+              extraEffect: null,
+              conditionalSuccessors: [],
+            },
+          ]
         : [],
     effect: `Step ${index}.`,
     impact: '',
@@ -522,6 +563,25 @@ describe('story-line editor viewer — node selection and details', () => {
       'gym-story-ignore',
       'gym-story-invest',
     ]);
+  });
+
+  it('annotates a successor link with its price, extra effect and conditional branch', () => {
+    const { container } = mount(syntheticManifest());
+    click(container.querySelector('[data-node-id="a"]') as Element);
+
+    const links = [...container.querySelectorAll('[data-role="details-links"] [data-link-label]')];
+    const go = links.find((link) => link.getAttribute('data-link-label') === 'go');
+    expect(go, 'the go link is rendered').toBeDefined();
+    expect(go?.getAttribute('data-link-annotation')).toBe(
+      'cost coins 5 · +reputation 2 · when coins >= 10 → Beta',
+    );
+    expect(go?.textContent).toContain('cost coins 5');
+    expect(go?.textContent).toContain('when coins >= 10 → Beta');
+
+    // An option that declares no modifiers renders no annotation.
+    const split = links.find((link) => link.getAttribute('data-link-label') === 'split');
+    expect(split?.getAttribute('data-link-annotation')).toBe('');
+    expect(split?.textContent).not.toContain('cost coins');
   });
 
   it('supports programmatic selection and selecting through the story-line legend', () => {

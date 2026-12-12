@@ -70,7 +70,7 @@ discard**:
 
 | Surface | Purpose |
 |---|---|
-| **Viewer** | The manifest-driven graph: one block per story-line group (a large group wraps into side-by-side sub-columns), choice cards as diamonds, plain incidents as rounded rectangles, cycle edges/members highlighted, option labels on every link. Opens fitted to the pane; drag to pan, wheel/toolbar to zoom, click a node to inspect its links and metadata. |
+| **Viewer** | The manifest-driven graph: one block per story-line group (a large group wraps into side-by-side sub-columns), choice cards as diamonds, plain incidents as rounded rectangles, cycle edges/members highlighted, option labels on every link. Opens fitted to the pane; drag to pan, wheel/toolbar to zoom, click a node to inspect its links and metadata. Each outgoing option is annotated with its declared price, extra effect and state-conditional branches, so authoring surfaces match what the manifest exports and the runtime resolves. |
 | **Card forms** | **Edit card** (the selected node's form) and **Add card** (guided add form). Fields come from the adapter's **field descriptors**, so a game's columns appear as plain fields without core knowing what they mean. |
 | **Story-line management** | **Manage story-lines** lists, creates, renames and reassigns groups. A story-line exists through its member cards, so every operation is one validated **batch** edit of those cards' story-line fields. |
 

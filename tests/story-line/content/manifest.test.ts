@@ -23,6 +23,7 @@ import {
   buildStorylineManifestFromCsv,
   describeChoiceRouting,
   describeEventImpact,
+  describeOptionModifiers,
   filterManifestByStoryline,
   nodeLabel,
   renderMermaid,
@@ -79,9 +80,27 @@ describe('buildStorylineManifest', () => {
       optionCount: 2,
       impact: '−50 coins',
     });
+    // The shipped demo authors the full declarative surface on `Invest`:
+    // a price, an extra effect and a state-gated branch over the candidate.
     expect(start?.options).toEqual([
-      { label: 'Invest', successorIds: ['gym-story-invest'], effectPolicy: 'apply' },
-      { label: 'Ignore', successorIds: ['gym-story-ignore'], effectPolicy: 'apply' },
+      {
+        label: 'Invest',
+        successorIds: ['gym-story-invest'],
+        effectPolicy: 'apply',
+        cost: { coins: 5 },
+        extraEffect: { reputation: 2 },
+        conditionalSuccessors: [
+          { when: { field: 'coins', op: '>=', value: 100 }, successorId: 'gym-story-end' },
+        ],
+      },
+      {
+        label: 'Ignore',
+        successorIds: ['gym-story-ignore'],
+        effectPolicy: 'apply',
+        cost: null,
+        extraEffect: null,
+        conditionalSuccessors: [],
+      },
     ]);
 
     const end = gymManifest.nodes.find((node) => node.id === 'gym-story-end');
@@ -210,6 +229,90 @@ describe('authored prose in the manifest', () => {
   });
 });
 
+describe('declarative option modifiers', () => {
+  const MODIFIER_COLUMNS =
+    'id,name,effect,options,storylineId,storylineTitle,trigger,cost,coinDelta,reputationDelta';
+  const modifierCsv = [
+    MODIFIER_COLUMNS,
+    'evt-a,Event A,Text,"Buy|evt-b#cost=goods:1,coins:5#extra=reputation:2#when=coins>=10>evt-c;Leave|",arc,Arc,Incident,0,0,0',
+    'evt-b,Event B,Text,,arc,Arc,Incident,0,0,0',
+    'evt-c,Event C,Text,,arc,Arc,Incident,0,0,0',
+  ].join('\n');
+
+  const modifierManifest = buildStorylineManifestFromCsv(
+    `${modifierCsv}\n`,
+    GYM_CONTENT_ADAPTER,
+  );
+
+  it('exports cost, extraEffect and conditionalSuccessors for a compiled option', () => {
+    const node = modifierManifest.nodes.find((candidate) => candidate.id === 'evt-a');
+    expect(node, 'evt-a is in the fixture content').toBeDefined();
+    expect(node?.options).toEqual([
+      {
+        label: 'Buy',
+        successorIds: ['evt-b'],
+        effectPolicy: 'apply',
+        cost: { coins: 5, goods: 1 },
+        extraEffect: { reputation: 2 },
+        conditionalSuccessors: [
+          { when: { field: 'coins', op: '>=', value: 10 }, successorId: 'evt-c' },
+        ],
+      },
+      {
+        label: 'Leave',
+        successorIds: [],
+        effectPolicy: 'apply',
+        cost: null,
+        extraEffect: null,
+        conditionalSuccessors: [],
+      },
+    ]);
+  });
+
+  it('sorts delta keys so output does not depend on declaration order', () => {
+    const reversed = modifierCsv.replace('goods:1,coins:5', 'coins:5,goods:1');
+    const manifest = buildStorylineManifestFromCsv(`${reversed}\n`, GYM_CONTENT_ADAPTER);
+    const buy = manifest.nodes
+      .find((node) => node.id === 'evt-a')
+      ?.options.find((option) => option.label === 'Buy');
+    expect(Object.keys(buy?.cost ?? {})).toEqual(['coins', 'goods']);
+    expect(serialiseManifest(manifest)).toBe(serialiseManifest(modifierManifest));
+  });
+
+  it('base-id normalises a conditional successor id like the candidate list', () => {
+    const instanceAdapter = {
+      ...GYM_CONTENT_ADAPTER,
+      baseId: (id: string) => id.replace(/-\d+$/, ''),
+    };
+    const csv = [
+      MODIFIER_COLUMNS,
+      'evt-a,Event A,Text,"Go|evt-b-2#when=coins>=10>evt-c-3",arc,Arc,Incident,0,0,0',
+      'evt-b,Event B,Text,,arc,Arc,Incident,0,0,0',
+      'evt-c,Event C,Text,,arc,Arc,Incident,0,0,0',
+    ].join('\n');
+    const manifest = buildStorylineManifestFromCsv(`${csv}\n`, instanceAdapter);
+    const go = manifest.nodes
+      .find((node) => node.id === 'evt-a')
+      ?.options.find((option) => option.label === 'Go');
+    expect(go?.successorIds).toEqual(['evt-b']);
+    expect(go?.conditionalSuccessors).toEqual([
+      { when: { field: 'coins', op: '>=', value: 10 }, successorId: 'evt-c' },
+    ]);
+  });
+
+  it('describes the modifiers for an editor annotation', () => {
+    const node = modifierManifest.nodes.find((candidate) => candidate.id === 'evt-a');
+    const buy = node?.options.find((option) => option.label === 'Buy');
+    const nameById = new Map(modifierManifest.nodes.map((item) => [item.id, item.name]));
+    expect(buy && describeOptionModifiers(buy, nameById)).toBe(
+      'cost coins 5, goods 1 · +reputation 2 · when coins >= 10 → Event C',
+    );
+
+    const leave = node?.options.find((option) => option.label === 'Leave');
+    expect(leave && describeOptionModifiers(leave, nameById)).toBe('');
+  });
+});
+
 describe('rendering helpers', () => {
   it('renders choice cards as diamonds, plain cards as rounded boxes and terminal ends', () => {
     const mermaid = renderMermaid(gymManifest);
@@ -288,6 +391,23 @@ describe('manifest JSON schema', () => {
     const broken = JSON.parse(serialiseManifest(gymManifest));
     delete broken.nodes[0].impact;
     expect(validate(broken)).toBe(false);
+  });
+
+  it('accepts declarative option modifiers and rejects a malformed rule', () => {
+    const csv = [
+      'id,name,effect,options,storylineId,storylineTitle,trigger,cost,coinDelta,reputationDelta',
+      'evt-a,Event A,Text,"Buy|evt-b#cost=coins:5#extra=reputation:2#when=coins>=10>evt-c",arc,Arc,Incident,0,0,0',
+      'evt-b,Event B,Text,,arc,Arc,Incident,0,0,0',
+      'evt-c,Event C,Text,,arc,Arc,Incident,0,0,0',
+    ].join('\n');
+    const manifest = JSON.parse(
+      serialiseManifest(buildStorylineManifestFromCsv(`${csv}\n`, GYM_CONTENT_ADAPTER)),
+    );
+    expect(validate(manifest)).toBe(true);
+    expect(validate.errors).toBeNull();
+
+    delete manifest.nodes[0].options[0].conditionalSuccessors[0].when;
+    expect(validate(manifest)).toBe(false);
   });
 });
 

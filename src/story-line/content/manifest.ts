@@ -28,6 +28,7 @@ import {
   parseCsv,
 } from './csv';
 import { baseIdOf, type ContentAdapter, type ContentCard } from './types';
+import type { StorylineOption } from '../types';
 import { findCycles } from './validate';
 
 /**
@@ -41,6 +42,21 @@ export const DEFAULT_MANIFEST_SCHEMA_PATH = 'schemas/story-line-manifest.schema.
 
 // ── Manifest types ──────────────────────────────────────────
 
+/** One ordered declarative successor rule, as it appears in the manifest. */
+export interface ManifestConditionalSuccessor {
+  /** Declarative condition evaluated against the current resources. */
+  readonly when: {
+    /** Declared resource the condition tests. */
+    readonly field: string;
+    /** Comparison applied between the current resource and {@link value}. */
+    readonly op: '>=' | '<=' | '>' | '<' | '==';
+    /** Numeric threshold the current resource is compared against. */
+    readonly value: number;
+  };
+  /** Base card id pushed when the rule matches; `null` ends the chain. */
+  readonly successorId: string | null;
+}
+
 /** One option of a choice node, as it appears in the manifest. */
 export interface ManifestOption {
   /** Player-visible option label. */
@@ -49,6 +65,21 @@ export interface ManifestOption {
   readonly successorIds: readonly string[];
   /** Whether the card's own effect applies when the option is chosen. */
   readonly effectPolicy: 'apply' | 'skip';
+  /**
+   * Declared affordability cost, keyed by resource (keys sorted for
+   * determinism), or `null` when the option declares none.
+   */
+  readonly cost: Readonly<Record<string, number>> | null;
+  /**
+   * Declared resource gain applied on resolution, keyed by resource (keys
+   * sorted for determinism), or `null` when the option declares none.
+   */
+  readonly extraEffect: Readonly<Record<string, number>> | null;
+  /**
+   * Ordered declarative successor rules (first match wins at resolution time;
+   * they consume no RNG draw). Empty when the option declares none.
+   */
+  readonly conditionalSuccessors: readonly ManifestConditionalSuccessor[];
 }
 
 /** One card node in the manifest. */
@@ -153,6 +184,42 @@ function dedupeByBaseId(
 }
 
 /**
+ * Normalises a sparse declarative resource delta into a key-sorted record.
+ *
+ * Keys are sorted so the manifest is deterministic regardless of the order the
+ * author happened to declare them, and a delta with no entries becomes `null`
+ * (an authored-but-empty attribute is the same as none).
+ */
+function manifestResourceDelta(
+  delta: Readonly<Record<string, number | undefined>> | undefined,
+): Record<string, number> | null {
+  if (!delta) return null;
+  const keys = Object.keys(delta)
+    .filter((key) => delta[key] !== undefined)
+    .sort(byString);
+  if (keys.length === 0) return null;
+  const out: Record<string, number> = {};
+  for (const key of keys) out[key] = delta[key] as number;
+  return out;
+}
+
+/**
+ * Copies an option's ordered conditional-successor rules into manifest form.
+ *
+ * Successor ids are base-id normalised through the adapter, exactly like the
+ * candidate `successorIds`, so an editor can resolve every branch to a node.
+ */
+function manifestConditionalRules(
+  option: StorylineOption<unknown>,
+  adapter: ContentAdapter,
+): ManifestConditionalSuccessor[] {
+  return (option.conditionalSuccessors ?? []).map((rule) => ({
+    when: { field: rule.when.field, op: rule.when.op, value: rule.when.value },
+    successorId: rule.successorId === null ? null : baseIdOf(adapter, rule.successorId),
+  }));
+}
+
+/**
  * Builds the story-line manifest from content cards.
  *
  * @param cards   Content cards (from `cardsFromCsv` or a fixture).
@@ -192,6 +259,9 @@ export function buildStorylineManifest(
         label: option.label,
         successorIds: optionSuccessorIds(option, adapter),
         effectPolicy: option.effectPolicy,
+        cost: manifestResourceDelta(option.cost),
+        extraEffect: manifestResourceDelta(option.extraEffect),
+        conditionalSuccessors: manifestConditionalRules(option, adapter),
       })),
       effect: card.effect,
       ...(card.context ? { context: card.context } : {}),
@@ -334,6 +404,53 @@ export function nodeLabel(node: ManifestNode): string {
  */
 export function describeEventImpact(node: ManifestNode): string {
   return node.impact;
+}
+
+/**
+ * Renders a declarative resource delta as `coins 5, goodwill 1`.
+ *
+ * Keys keep the record's own (sorted) order, so the text is deterministic and
+ * a diff against the manifest stays readable.
+ *
+ * @param delta The delta record (or `null` when the option declares none).
+ * @returns The readable delta, or `''`.
+ */
+export function describeResourceDelta(
+  delta: Readonly<Record<string, number>> | null,
+): string {
+  if (!delta) return '';
+  return Object.keys(delta)
+    .map((key) => `${key} ${delta[key]}`)
+    .join(', ');
+}
+
+/**
+ * Describes an option's declarative price, extra effect and conditional
+ * branches in one concise annotation for an authoring surface.
+ *
+ * Only what the option actually declares is included: a plain option renders
+ * `''`, so a surface can append the annotation unconditionally.
+ *
+ * @param option   The manifest option.
+ * @param nameById Display names for successor ids (falls back to the id).
+ * @returns The ` · `-joined annotation, or `''`.
+ */
+export function describeOptionModifiers(
+  option: ManifestOption,
+  nameById: ReadonlyMap<string, string>,
+): string {
+  const parts: string[] = [];
+  const cost = describeResourceDelta(option.cost);
+  if (cost) parts.push(`cost ${cost}`);
+  const extraEffect = describeResourceDelta(option.extraEffect);
+  if (extraEffect) parts.push(`+${extraEffect}`);
+  for (const rule of option.conditionalSuccessors) {
+    const target = rule.successorId
+      ? (nameById.get(rule.successorId) ?? rule.successorId)
+      : 'chain ends';
+    parts.push(`when ${rule.when.field} ${rule.when.op} ${rule.when.value} → ${target}`);
+  }
+  return parts.join(' · ');
 }
 
 /**

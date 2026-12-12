@@ -29,8 +29,10 @@ import {
   briefEventDescription,
   describeChoiceRouting,
   describeEventImpact,
+  describeOptionModifiers,
   filterManifestByStoryline,
   nodeLabel,
+  type ManifestConditionalSuccessor,
   type ManifestEdge,
   type ManifestNode,
   type StorylineManifest,
@@ -55,6 +57,29 @@ export interface EditorSuccessorLink {
   readonly candidateIndex: number;
   /** True when this edge participates in a cycle. */
   readonly cycle: boolean;
+  /**
+   * The option's declared affordability cost, keyed by resource (keys sorted),
+   * or `null` when it declares none. Shared by every candidate edge of the
+   * same option.
+   */
+  readonly cost: Readonly<Record<string, number>> | null;
+  /**
+   * The option's declared resource gain on resolution (keys sorted), or `null`
+   * when it declares none. Shared by every candidate edge of the same option.
+   */
+  readonly extraEffect: Readonly<Record<string, number>> | null;
+  /**
+   * The option's ordered state-conditional successor rules; empty when none.
+   * They take precedence over {@link targetId}'s random candidate draw at
+   * resolution time.
+   */
+  readonly conditionalSuccessors: readonly ManifestConditionalSuccessor[];
+  /**
+   * Concise price/effect/branch annotation for the option (`''` when the
+   * option declares no modifiers), produced by
+   * {@link describeOptionModifiers}.
+   */
+  readonly annotation: string;
 }
 
 /** One incoming link of a card (one manifest edge pointing at it). */
@@ -182,23 +207,80 @@ function toEditorEdge(edge: ManifestEdge): EditorEdge {
   };
 }
 
+/** The declarative, per-option data every candidate edge of that option shares. */
+type OptionModifiers = Pick<
+  EditorSuccessorLink,
+  'cost' | 'extraEffect' | 'conditionalSuccessors' | 'annotation'
+>;
+
+/** Modifiers attached to an option that declares none of its own. */
+const PLAIN_OPTION_MODIFIERS: OptionModifiers = {
+  cost: null,
+  extraEffect: null,
+  conditionalSuccessors: [],
+  annotation: '',
+};
+
+/**
+ * Indexes a node's declarative option data by the edge it produces.
+ *
+ * Every candidate of an option becomes its own manifest edge, so the key pairs
+ * the option label with the candidate index **and** its target id — duplicate
+ * labels therefore cannot swap each other's modifiers.
+ */
+function optionModifierIndex(
+  node: ManifestNode,
+  nameById: ReadonlyMap<string, string>,
+): Map<string, OptionModifiers> {
+  const index = new Map<string, OptionModifiers>();
+  for (const option of node.options) {
+    const modifiers: OptionModifiers = {
+      cost: option.cost ?? null,
+      extraEffect: option.extraEffect ?? null,
+      conditionalSuccessors: option.conditionalSuccessors ?? [],
+      annotation: describeOptionModifiers(option, nameById),
+    };
+    const targetIds = option.successorIds.length === 0 ? [null] : option.successorIds;
+    targetIds.forEach((targetId, candidateIndex) => {
+      index.set(modifierKey(option.label, candidateIndex, targetId), modifiers);
+    });
+  }
+  return index;
+}
+
+/** The index key for one edge of an option (label, candidate index, target). */
+function modifierKey(
+  label: string,
+  candidateIndex: number,
+  targetId: string | null,
+): string {
+  return `${label}\u0000${candidateIndex}\u0000${targetId ?? ''}`;
+}
+
 /** Builds the successor links of one node from the manifest's edges. */
 function successorsOf(
   node: ManifestNode,
   edges: readonly EditorEdge[],
   nameById: ReadonlyMap<string, string>,
 ): EditorSuccessorLink[] {
+  const modifiersByEdge = optionModifierIndex(node, nameById);
   return edges
     .filter((edge) => edge.from === node.id)
-    .map((edge) => ({
-      label: edge.label,
-      targetId: edge.to,
-      targetName: edge.to === null ? 'chain ends' : (nameById.get(edge.to) ?? edge.to),
-      effectPolicy: edge.effectPolicy,
-      random: edge.random,
-      candidateIndex: edge.candidateIndex,
-      cycle: edge.cycle,
-    }));
+    .map((edge) => {
+      const modifiers =
+        modifiersByEdge.get(modifierKey(edge.label, edge.candidateIndex, edge.to)) ??
+        PLAIN_OPTION_MODIFIERS;
+      return {
+        label: edge.label,
+        targetId: edge.to,
+        targetName: edge.to === null ? 'chain ends' : (nameById.get(edge.to) ?? edge.to),
+        effectPolicy: edge.effectPolicy,
+        random: edge.random,
+        candidateIndex: edge.candidateIndex,
+        cycle: edge.cycle,
+        ...modifiers,
+      };
+    });
 }
 
 /** Builds the predecessor links of one node from the manifest's edges. */
