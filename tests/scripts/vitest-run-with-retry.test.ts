@@ -1958,3 +1958,250 @@ describe('retired elapsed-as-bound hang messages (SA-0MWEURUYL004I470)', () => {
     expect(Number.isFinite(UNIT_CEILING_MS)).toBe(true);
   });
 });
+
+// ── Per-file hang localisation (RISE-0MXM66XJP005HCTI) ───────────────────────
+//
+// PINNED CONTRACT — the vocabulary the locator implementation (F2,
+// RISE-0MXM672SW004AN17) must emit. The browser stage intermittently aborts at
+// its 2400 s bound with exit 124 and NO spec named (RISE-0MXM5GW48001MUYP), so
+// the gate log cannot say which spec stalled. These five cases pin what a hang
+// diagnostic must say about which spec failed to complete, driven purely by
+// synthesised reporter chunks: no browser, no subprocess, no filesystem.
+//
+// The seam these tests contract against (deliberately absent until F2 lands,
+// which is why every case below is red against the pre-implementation runner):
+//
+//   createHangLocator(expectedFiles?: readonly string[]): HangLocator
+//     HangLocator.ingest(chunk: string): void   // feed streamed output chunks
+//     HangLocator.state(): HangLocatorState     // snapshot at abort
+//
+//   formatHangLocator(state: HangLocatorState): string
+//     Renders the `[hang-locator]` block; `hangDiagnostic` appends it when its
+//     context carries a `locator` field (`HangDiagnosticContext.locator`).
+//
+//   HangLocatorState = {
+//     reported: string[];             // files that reported a result, in completion order
+//     lastStarted: string | null;     // the file the run is on, else the last completed
+//     inFlight: string | null;        // started but not yet reported
+//     neverReported: string[];        // expected files without a completion record
+//     expectedIndeterminate: boolean; // true when no expected file set was supplied
+//     noActivity: boolean;            // true when no test file was mentioned at all
+//   }
+//
+// Rules the cases pin:
+//   - A whole-line vitest per-file result line (`✓`/`❯`/`×`/`✗`/`↓`, optional
+//     `|project|`, `<path> (<n> tests…)`) is a COMPLETION record: the file moves
+//     into `reported`. Chunks may split a line, and an INCOMPLETE line is not a
+//     completion — progress accumulates as chunks arrive, because the runner
+//     only retains a bounded 8 MB tail.
+//   - Any other line naming a test file (`stdout | <path> > …`,
+//     `FAIL |<project>| <path> > …`) is ACTIVITY: the run has started that file.
+//   - `inFlight` is the file the run is on: the latest referenced file without
+//     a completion record, or — with an expected set, the run under way and no
+//     explicit reference — the first expected file without a completion record
+//     (the browser project runs its files sequentially). With no activity at
+//     all it is null: never guess.
+//   - `lastStarted` is `inFlight` when one exists, else the latest referenced
+//     (completed) file, else null.
+//   - `neverReported` lists expected files with no completion record, in
+//     expected order; the in-flight file is one of them. It is empty when no
+//     expected set was supplied (an unknown expectation names no file).
+//   - The block always renders the `last-started:`, `in-flight:` and
+//     `never-reported:` fields. An empty set renders `none`; an unknown
+//     expectation renders `indeterminate (no expected file set)`; a run with no
+//     activity adds an explicit sentence that the browser never reported a file.
+//
+// Marked `it.fails` per the repo's test-first convention (RISE-0MV5QQZDD00112QN,
+// RISE-0MX0NW0610026A4Q): each body asserts the contract above and is red
+// against the pre-F2 runner (the seam does not exist). F2 flips every case to
+// `it` when the locator lands; until then the suite stays green via Vitest's
+// strict expected-failure mode. Failing-first evidence: run as `it`, the first
+// call throws `createHangLocator is not a function`.
+
+interface HangLocatorStateContract {
+  reported: string[];
+  lastStarted: string | null;
+  inFlight: string | null;
+  neverReported: string[];
+  expectedIndeterminate: boolean;
+  noActivity: boolean;
+}
+
+interface HangLocatorContract {
+  ingest(chunk: string): void;
+  state(): HangLocatorStateContract;
+}
+
+interface HangLocatorModuleContract {
+  createHangLocator(expectedFiles?: readonly string[]): HangLocatorContract;
+  formatHangLocator(state: HangLocatorStateContract): string;
+}
+
+const loadHangLocatorModule = async (): Promise<HangLocatorModuleContract> =>
+  (await import('../../scripts/vitest-run-with-retry')) as unknown as HangLocatorModuleContract;
+
+const LOCATOR_SPEC_A = 'tests/the-rising/the-rising-interaction.browser.test.ts';
+const LOCATOR_SPEC_B = 'tests/the-rising/the-rising-drag-gestures.browser.test.ts';
+const LOCATOR_SPEC_C = 'tests/the-rising/the-rising-smoke.browser.test.ts';
+
+/** A vitest per-file result line (the shape non-TTY browser output emits). */
+const specResultLine = (
+  file: string,
+  tests = 3,
+  outcome: '✓' | '❯' = '✓',
+): string => ` ${outcome} |browser (chromium)| ${file} (${tests} tests) 1234ms`;
+
+/** A console/`FAIL` line that names a spec without reporting a result. */
+const specActivityLine = (file: string): string =>
+  `stdout | ${file} > TheRisingScene > a scene test`;
+
+/** A browser hang context carrying a locator snapshot. */
+const locatorHangCtx = (
+  locator: HangLocatorStateContract,
+): HangDiagnosticContext & { locator: HangLocatorStateContract } => ({
+  stage: 'browser',
+  boundMs: 2_400_000,
+  elapsedSecs: 2401,
+  contention: { load1m: 11.9, cpuCount: 16 },
+  locator,
+});
+
+describe('per-file hang localisation (a browser-stage hang must name the stalling spec)', () => {
+  it.fails(
+    'a completed browser run reports every expected spec and nothing in flight',
+    async () => {
+      const { createHangLocator, formatHangLocator } = await loadHangLocatorModule();
+      const locator = createHangLocator([LOCATOR_SPEC_A, LOCATOR_SPEC_B, LOCATOR_SPEC_C]);
+
+      // Chunks arrive at arbitrary boundaries: split the middle completion
+      // line in two, so a per-chunk (unbuffered) parser would miss it.
+      const middle = specResultLine(LOCATOR_SPEC_B, 7);
+      locator.ingest(`${specResultLine(LOCATOR_SPEC_A, 12)}\n`);
+      locator.ingest(`${specActivityLine(LOCATOR_SPEC_B)}\n`);
+      locator.ingest(middle.slice(0, 25));
+      locator.ingest(`${middle.slice(25)}\n`);
+      locator.ingest(`${specResultLine(LOCATOR_SPEC_C, 4)}\n`);
+
+      const state = locator.state();
+      expect(state.reported).toEqual([LOCATOR_SPEC_A, LOCATOR_SPEC_B, LOCATOR_SPEC_C]);
+      expect(state.expectedIndeterminate).toBe(false);
+      expect(state.noActivity).toBe(false);
+      expect(state.inFlight).toBeNull();
+      expect(state.lastStarted).toBe(LOCATOR_SPEC_C);
+      expect(state.neverReported).toEqual([]);
+
+      const block = formatHangLocator(state);
+      expect(block).toContain('[hang-locator]');
+      expect(block).toContain(`last-started: ${LOCATOR_SPEC_C}`);
+      expect(block).toContain('in-flight: none');
+      expect(block).toContain('never-reported: none');
+    },
+  );
+
+  it.fails(
+    'output cut off mid-file separates the in-flight spec from the never-reported specs',
+    async () => {
+      const { createHangLocator, formatHangLocator } = await loadHangLocatorModule();
+      const locator = createHangLocator([LOCATOR_SPEC_A, LOCATOR_SPEC_B, LOCATOR_SPEC_C]);
+
+      locator.ingest(`${specResultLine(LOCATOR_SPEC_A, 12)}\n`);
+      // The run stalls while spec B is in flight: its completion line was
+      // never finished, so it must NOT count as reported.
+      locator.ingest(specResultLine(LOCATOR_SPEC_B, 9).slice(0, -8));
+
+      const state = locator.state();
+      expect(state.reported).toEqual([LOCATOR_SPEC_A]);
+      // Files run sequentially, so the first expected spec without a
+      // completion record is the one that was in flight when the run stopped.
+      expect(state.lastStarted).toBe(LOCATOR_SPEC_B);
+      expect(state.inFlight).toBe(LOCATOR_SPEC_B);
+      expect(state.neverReported).toEqual([LOCATOR_SPEC_B, LOCATOR_SPEC_C]);
+
+      const block = formatHangLocator(state);
+      expect(block).toContain(`last-started: ${LOCATOR_SPEC_B}`);
+      expect(block).toContain(`in-flight: ${LOCATOR_SPEC_B}`);
+      expect(block).toContain('never-reported: 2');
+      expect(block).toContain(`  - ${LOCATOR_SPEC_B}`);
+      expect(block).toContain(`  - ${LOCATOR_SPEC_C}`);
+    },
+  );
+
+  it.fails(
+    'a browser hang diagnostic names the in-flight spec and lists the never-reported specs',
+    async () => {
+      const { createHangLocator } = await loadHangLocatorModule();
+      const locator = createHangLocator([LOCATOR_SPEC_A, LOCATOR_SPEC_B, LOCATOR_SPEC_C]);
+
+      locator.ingest(`${specResultLine(LOCATOR_SPEC_A, 12)}\n`);
+      locator.ingest(`${specActivityLine(LOCATOR_SPEC_B)}\n`);
+
+      const msg = hangDiagnostic(locatorHangCtx(locator.state()));
+      expect(msg).toContain('[hang-timeout] browser did not complete within 2400s');
+      expect(msg).toContain('[hang-locator]');
+      // The locator extends the existing hang diagnostic; it does not replace it.
+      expect(msg.indexOf('[hang-timeout]')).toBeLessThan(msg.indexOf('[hang-locator]'));
+      expect(msg).toContain(`last-started: ${LOCATOR_SPEC_B}`);
+      expect(msg).toContain(`in-flight: ${LOCATOR_SPEC_B}`);
+      expect(msg).toContain('never-reported: 2');
+      expect(msg).toContain(`  - ${LOCATOR_SPEC_B}`);
+      expect(msg).toContain(`  - ${LOCATOR_SPEC_C}`);
+      expect(msg).not.toContain(`in-flight: ${LOCATOR_SPEC_A}`);
+    },
+  );
+
+  it.fails(
+    'without an expected set the hang diagnostic names the last-started spec and says the expected set is indeterminate',
+    async () => {
+      const { createHangLocator, formatHangLocator } = await loadHangLocatorModule();
+      const locator = createHangLocator();
+
+      locator.ingest(`${specResultLine(LOCATOR_SPEC_A, 12)}\n`);
+      locator.ingest(`${specActivityLine(LOCATOR_SPEC_B)}\n`);
+
+      const state = locator.state();
+      expect(state.expectedIndeterminate).toBe(true);
+      expect(state.lastStarted).toBe(LOCATOR_SPEC_B);
+      expect(state.inFlight).toBe(LOCATOR_SPEC_B);
+      expect(state.neverReported).toEqual([]);
+
+      const block = formatHangLocator(state);
+      expect(block).toContain(`last-started: ${LOCATOR_SPEC_B}`);
+      expect(block).toContain(`in-flight: ${LOCATOR_SPEC_B}`);
+      expect(block).toContain('never-reported: indeterminate (no expected file set)');
+
+      const msg = hangDiagnostic(locatorHangCtx(state));
+      expect(msg).toContain(`last-started: ${LOCATOR_SPEC_B}`);
+      expect(msg).toContain('indeterminate');
+    },
+  );
+
+  it.fails(
+    'no per-file activity at all says the browser never reported a file instead of naming a bogus spec',
+    async () => {
+      const { createHangLocator, formatHangLocator } = await loadHangLocatorModule();
+      // The browser never launched: the expected set is known, but no spec
+      // ever started or reported, so nothing may be blamed.
+      const locator = createHangLocator([LOCATOR_SPEC_A, LOCATOR_SPEC_B]);
+
+      const state = locator.state();
+      expect(state.noActivity).toBe(true);
+      expect(state.reported).toEqual([]);
+      expect(state.lastStarted).toBeNull();
+      expect(state.inFlight).toBeNull();
+      expect(state.neverReported).toEqual([LOCATOR_SPEC_A, LOCATOR_SPEC_B]);
+      expect(state.expectedIndeterminate).toBe(false);
+
+      const block = formatHangLocator(state);
+      expect(block).toContain('last-started: none');
+      expect(block).toContain('in-flight: none');
+      expect(block).toContain('no per-file activity');
+      expect(block).not.toContain(`last-started: ${LOCATOR_SPEC_A}`);
+      expect(block).not.toContain(`in-flight: ${LOCATOR_SPEC_A}`);
+      expect(block).not.toContain(`last-started: ${LOCATOR_SPEC_B}`);
+      expect(block).not.toContain(`in-flight: ${LOCATOR_SPEC_B}`);
+
+      const msg = hangDiagnostic(locatorHangCtx(state));
+      expect(msg).toContain('no per-file activity');
+    },
+  );
+});
