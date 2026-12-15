@@ -1202,6 +1202,20 @@ describe('expected-set normalisation and parsing', () => {
     expect(() => parseExpectedSet('not json')).toThrow();
   });
 
+  it('ignores leading non-JSON banner lines before the payload', () => {
+    // The browser project config emits a deprecation warning on stdout before
+    // the JSON array, which broke the `--expect-project-coverage` pre-flight
+    // at the dev-push gate (RISE-0MXM672SW004AN17).
+    const stdout = [
+      '`browser.isolate` is deprecated. Use top-level `isolate` instead.',
+      JSON.stringify([
+        { file: path.join(CWD, 'tests/b.test.ts'), projectName: 'browser' },
+        { file: path.join(CWD, 'tests/a.test.ts'), projectName: 'browser' },
+      ]),
+    ].join('\n');
+    expect(parseExpectedSet(stdout, CWD)).toEqual(['tests/a.test.ts', 'tests/b.test.ts']);
+  });
+
   it('detects only plausible --staticParse rejections', () => {
     expect(looksLikeUnknownStaticParse('CACError: Unknown option `--staticParse`')).toBe(true);
     expect(looksLikeUnknownStaticParse('error: option --staticParse is invalid')).toBe(true);

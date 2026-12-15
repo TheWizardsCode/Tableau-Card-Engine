@@ -900,12 +900,17 @@ export function normaliseFiles(
  * `[{ file, projectName }, …]` / `["path", …]` (Vitest 4.x) and a
  * `{ testFiles: [...] }` wrapper for older consumers. Throws on JSON that
  * is neither.
+ *
+ * Tolerates leading non-JSON banner lines (e.g. the browser project config's
+ * `browser.isolate` deprecation warning, which vitest prints on stdout before
+ * the payload): the first line that opens a JSON array/object is parsed from
+ * there. A payload that still does not parse throws, so callers fail closed.
  */
 export function parseExpectedSet(
   stdout: string,
   cwd: string = process.cwd(),
 ): string[] {
-  const data: unknown = JSON.parse(stdout);
+  const data: unknown = JSON.parse(extractJsonPayload(stdout));
   const files: string[] = [];
   const collect = (entry: unknown): string | null => {
     if (typeof entry === 'string') return entry;
@@ -930,6 +935,35 @@ export function parseExpectedSet(
     }
   }
   return normaliseFiles(files, cwd);
+}
+
+/**
+ * Extract the JSON document from `vitest list --json` stdout, skipping leading
+ * non-JSON banner lines (deprecation warnings, notices). Returns the original
+ * string when nothing better can be found, so `JSON.parse` reports the
+ * original error.
+ */
+function extractJsonPayload(stdout: string): string {
+  const trimmed = stdout.trim();
+  try {
+    JSON.parse(trimmed);
+    return trimmed;
+  } catch {
+    // fall through to banner skipping
+  }
+  const lines = stdout.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const first = lines[i].trimStart();
+    if (!first.startsWith('[') && !first.startsWith('{')) continue;
+    const candidate = lines.slice(i).join('\n').trim();
+    try {
+      JSON.parse(candidate);
+      return candidate;
+    } catch {
+      // keep looking for a later JSON opener
+    }
+  }
+  return trimmed;
 }
 
 /**
