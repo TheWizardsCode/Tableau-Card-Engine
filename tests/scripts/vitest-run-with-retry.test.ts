@@ -2011,11 +2011,9 @@ describe('retired elapsed-as-bound hang messages (SA-0MWEURUYL004I470)', () => {
 //     expectation renders `indeterminate (no expected file set)`; a run with no
 //     activity adds an explicit sentence that the browser never reported a file.
 //
-// Marked `it.fails` per the repo's test-first convention (RISE-0MV5QQZDD00112QN,
-// RISE-0MX0NW0610026A4Q): each body asserts the contract above and is red
-// against the pre-F2 runner (the seam does not exist). F2 flips every case to
-// `it` when the locator lands; until then the suite stays green via Vitest's
-// strict expected-failure mode. Failing-first evidence: run as `it`, the first
+// Flipped from `it.fails` to `it` when F2 landed the locator
+// (RISE-0MXM672SW004AN17); each body asserts the contract above.
+// Failing-first evidence: run as `it` against the pre-F2 runner, the first
 // call throws `createHangLocator is not a function`.
 
 interface HangLocatorStateContract {
@@ -2067,7 +2065,7 @@ const locatorHangCtx = (
 });
 
 describe('per-file hang localisation (a browser-stage hang must name the stalling spec)', () => {
-  it.fails(
+  it(
     'a completed browser run reports every expected spec and nothing in flight',
     async () => {
       const { createHangLocator, formatHangLocator } = await loadHangLocatorModule();
@@ -2098,7 +2096,7 @@ describe('per-file hang localisation (a browser-stage hang must name the stallin
     },
   );
 
-  it.fails(
+  it(
     'output cut off mid-file separates the in-flight spec from the never-reported specs',
     async () => {
       const { createHangLocator, formatHangLocator } = await loadHangLocatorModule();
@@ -2126,7 +2124,7 @@ describe('per-file hang localisation (a browser-stage hang must name the stallin
     },
   );
 
-  it.fails(
+  it(
     'a browser hang diagnostic names the in-flight spec and lists the never-reported specs',
     async () => {
       const { createHangLocator } = await loadHangLocatorModule();
@@ -2149,7 +2147,7 @@ describe('per-file hang localisation (a browser-stage hang must name the stallin
     },
   );
 
-  it.fails(
+  it(
     'without an expected set the hang diagnostic names the last-started spec and says the expected set is indeterminate',
     async () => {
       const { createHangLocator, formatHangLocator } = await loadHangLocatorModule();
@@ -2175,7 +2173,7 @@ describe('per-file hang localisation (a browser-stage hang must name the stallin
     },
   );
 
-  it.fails(
+  it(
     'no per-file activity at all says the browser never reported a file instead of naming a bogus spec',
     async () => {
       const { createHangLocator, formatHangLocator } = await loadHangLocatorModule();

@@ -1508,6 +1508,33 @@ stack (`kill -USR1 <pid>`, then connect to `http://127.0.0.1:9229/json`).
 Exit codes from the runner: 0/1 from vitest, 124 on hang
 abort, 2 on an invalid `--timeout-ms` value.
 
+**Locating the stalling spec (`[hang-locator]`).** A `[hang-timeout]` abort
+also appends a `[hang-locator]` block so the gate log names the spec that did
+not complete, without a manual bisect (RISE-0MXM672SW004AN17). The tracker
+(`createHangLocator` in `scripts/vitest-run-with-retry.ts`) is fed
+incrementally from the spawn sink as output chunks arrive — the captured
+output is only a bounded 8 MB tail, so progress is accumulated rather than
+parsed from the tail at abort. Its fields:
+
+| Field | Meaning |
+| --- | --- |
+| `last-started:` | The in-flight spec when one exists, else the latest spec the run referenced (completed or not); `none` when the run reported no file at all |
+| `in-flight:` | The spec started but not yet reported (with an expected set and no explicit reference, the first expected spec without a completion record); `none` when the run completed everything or was idle |
+| `never-reported:` | Expected specs with no completion record, in expected order (the in-flight spec is one of them); `none` when every expected spec reported; `indeterminate (no expected file set)` when no expectation was supplied |
+| `no per-file activity:` | Appended when no test file was mentioned at all — the browser never reported a file, so nothing is blamed |
+
+The `never-reported` set depends on an expected file set, which the gate
+supplies by passing `--expect-project-coverage` to the browser stage (it
+derives the set from a collection-only `vitest list --filesOnly --json`
+pre-flight; see `.pi/test-config.json`). Without an expectation the block
+degrades to `last-started`/`in-flight` only and says the expectation is
+indeterminate, and with no per-file activity it says the browser never
+reported a file rather than guessing. Action: run the in-flight spec in
+isolation (`npx vitest run --project browser <file>`), or inspect it for an
+unbounded wait — an unresolved `Phaser.Game` or a frame-wait helper without a
+timeout fallback. The locator never changes the exit code (still 124), and
+hangs are still never retried.
+
 If you see the worker-timeout error repeatedly under sustained load, run the
 suites sequentially (e.g. `npx vitest run --project unit` alone) rather than
 launching concurrent full-suite runs, and check for other vitest processes

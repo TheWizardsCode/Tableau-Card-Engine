@@ -152,6 +152,34 @@
  *     pre-coverage behaviour (regression-pinned by the fixtures in
  *     tests/scripts/vitest-run-with-retry.test.ts).
  *
+ * Per-file hang locator (RISE-0MXM672SW004AN17):
+ *
+ *   A `[hang-timeout]` abort also appends a `[hang-locator]` block naming
+ *   the spec the run was on when the bound was hit. The tracker is fed
+ *   incrementally from the spawn sink (`createHangLocator` / `ingest`)
+ *   because the captured output is only a bounded 8 MB tail, so the tail
+ *   cannot be parsed at abort time. Fields:
+ *
+ *     last-started:   the in-flight spec when one exists, else the last
+ *                     spec the run referenced (completed or not)
+ *     in-flight:      the spec started but not yet reported (or, with an
+ *                     expected set and no explicit reference, the first
+ *                     expected spec without a completion record); `none`
+ *                     when the run was idle or had completed everything
+ *     never-reported: expected specs with no completion record, in
+ *                     expected order (the in-flight spec is one of them);
+ *                     `none` when every expected spec reported, or
+ *                     `indeterminate (no expected file set)` when no
+ *                     expectation was supplied
+ *
+ *   The `never-reported` set needs an expected file set, which the gate
+ *   supplies with `--expect-project-coverage` (see `.pi/test-config.json`).
+ *   Without it the block degrades to `last-started`/`in-flight` only and says
+ *   the expectation is indeterminate. With no per-file activity at all the
+ *   block says the browser never reported a file rather than guessing.
+ *   Action: run the named `in-flight` spec in isolation to reproduce, or
+ *   inspect it for an unbounded wait (the runner's named causes).
+ *
  * Usage (mirrors `npx vitest run ...`):
  *   npx tsx scripts/vitest-run-with-retry.ts --project unit
  *   npx tsx scripts/vitest-run-with-retry.ts --project browser
@@ -413,6 +441,11 @@ export interface HangDiagnosticContext {
   elapsedSecs: number;
   /** Host contention sample at abort (may be null if unavailable). */
   contention: HostContention | null;
+  /**
+   * Per-file progress snapshot at abort (see `createHangLocator`). When
+   * present the `[hang-locator]` block is appended to the diagnostic.
+   */
+  locator?: HangLocatorState;
 }
 
 /**
@@ -424,6 +457,10 @@ export interface HangDiagnosticContext {
  * Guidance is stage-appropriate: the browser block (starved
  * requestAnimationFrame, undestroyed Phaser.Game) is not printed for unit-stage
  * aborts, which instead point at a synchronous loop in test/engine code.
+ *
+ * When `ctx.locator` is present, the `[hang-locator]` block is appended so a
+ * browser-stage hang names the spec that failed to complete
+ * (RISE-0MXM672SW004AN17). Without it the output is unchanged.
  */
 export function hangDiagnostic(ctx: HangDiagnosticContext): string {
   const { stage, boundMs, elapsedSecs, contention } = ctx;
@@ -467,6 +504,186 @@ export function hangDiagnostic(ctx: HangDiagnosticContext): string {
     );
   }
 
+  if (ctx.locator) {
+    lines.push(formatHangLocator(ctx.locator));
+  }
+
+  return lines.join('\n');
+}
+
+// ── Per-file hang locator ─────────────────────────────────────
+
+/** Per-file progress snapshot rendered by `formatHangLocator`. */
+export interface HangLocatorState {
+  /** Files that reported a result (completion record), in completion order. */
+  reported: string[];
+  /** The in-flight file when one exists, else the latest referenced file. */
+  lastStarted: string | null;
+  /** The file started but not yet reported, else null. */
+  inFlight: string | null;
+  /** Expected files with no completion record, in expected order. */
+  neverReported: string[];
+  /** True when no expected file set was supplied. */
+  expectedIndeterminate: boolean;
+  /** True when no test file was mentioned at all. */
+  noActivity: boolean;
+}
+
+/** Incremental per-file progress tracker fed from the spawn sink. */
+export interface HangLocator {
+  /** Feed a streamed output chunk (may split a line at any byte). */
+  ingest(chunk: string): void;
+  /** Snapshot the progress observed so far. */
+  state(): HangLocatorState;
+}
+
+/**
+ * A whole-line vitest per-file result line is a COMPLETION record:
+ *
+ *   ✓ |browser (chromium)| tests/foo.browser.test.ts (3 tests) 1234ms
+ *   ❯ |unit| tests/foo.test.ts (1 test | 1 failed) 8ms
+ *
+ * The optional `|project|` segment is present when a project name is
+ * configured; the leading outcome glyph is one of ✓ ❯ × ✗ ↓.
+ */
+const COMPLETION_LINE_RE =
+  /^\s*[✓❯×✗↓]\s+(?:\|[^|\r\n]+\|\s+)?(\S+)\s+\([^)\r\n]*\btests?\b[^)\r\n]*\)/u;
+
+/**
+ * A test-file path token on any (non-completion) line — console/`FAIL` lines
+ * such as `stdout | tests/foo.browser.test.ts > Suite > a test` or
+ * `FAIL |browser| tests/foo.browser.test.ts > Suite > a test`. Naming a test
+ * file is ACTIVITY: the run has started (or is reporting on) that file.
+ */
+const TEST_FILE_TOKEN_RE =
+  /([^\s|[\]<>()?#]+?\.(?:test|spec)\.[cm]?[jt]sx?)(?![\w-])/g;
+
+/**
+ * Create an incremental per-file progress tracker for one vitest attempt.
+ *
+ * Progress accumulates as chunks arrive (the runner only retains a bounded
+ * 8 MB tail, so parsing the tail at abort would miss earlier completions).
+ * Only complete (newline-terminated) lines are interpreted: a chunk may split
+ * a line at any point, and an unterminated completion line is NOT counted as
+ * a completion (the file stalled mid-report).
+ *
+ * `expectedFiles` is the expected repo-relative test-file set (from
+ * `--expect-project-coverage` / `--expected-file`). When it is absent or
+ * empty the tracker degrades to last-started/in-flight only and marks the
+ * expectation indeterminate. Memory is O(expected + observed files).
+ */
+export function createHangLocator(
+  expectedFiles?: readonly string[],
+): HangLocator {
+  const expected: string[] = [];
+  const expectedSeen = new Set<string>();
+  for (const file of expectedFiles ?? []) {
+    const normalised = toRepoRelativePosix(file);
+    if (!expectedSeen.has(normalised)) {
+      expectedSeen.add(normalised);
+      expected.push(normalised);
+    }
+  }
+  const expectedIndeterminate = expected.length === 0;
+
+  const reported: string[] = [];
+  const reportedSet = new Set<string>();
+  /** file -> sequence of its latest reference (completion or activity). */
+  const lastSeen = new Map<string, number>();
+  let lastReferenced: string | null = null;
+  let sequence = 0;
+  let pendingLine = '';
+
+  const touch = (file: string): void => {
+    lastSeen.set(file, sequence++);
+    lastReferenced = file;
+  };
+
+  const processLine = (rawLine: string): void => {
+    const line = rawLine.replace(/\r$/, '');
+    const completion = COMPLETION_LINE_RE.exec(line);
+    if (completion) {
+      const file = toRepoRelativePosix(completion[1]);
+      if (!reportedSet.has(file)) {
+        reportedSet.add(file);
+        reported.push(file);
+      }
+      touch(file);
+      return;
+    }
+    TEST_FILE_TOKEN_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = TEST_FILE_TOKEN_RE.exec(line)) !== null) {
+      touch(toRepoRelativePosix(match[1]));
+    }
+  };
+
+  return {
+    ingest(chunk: string): void {
+      const parts = (pendingLine + chunk).split('\n');
+      pendingLine = parts.pop() ?? '';
+      for (const part of parts) processLine(part);
+    },
+    state(): HangLocatorState {
+      const noActivity = lastSeen.size === 0;
+      let inFlight: string | null = null;
+      if (!noActivity) {
+        let bestSeq = -1;
+        for (const [file, seq] of lastSeen) {
+          if (!reportedSet.has(file) && seq > bestSeq) {
+            bestSeq = seq;
+            inFlight = file;
+          }
+        }
+        // Files run sequentially, so with an expected set and no explicit
+        // reference the first expected file without a completion record is
+        // the one the run was on.
+        if (inFlight === null && !expectedIndeterminate) {
+          inFlight = expected.find((file) => !reportedSet.has(file)) ?? null;
+        }
+      }
+      const lastStarted = noActivity ? null : inFlight ?? lastReferenced;
+      const neverReported = expectedIndeterminate
+        ? []
+        : expected.filter((file) => !reportedSet.has(file));
+      return {
+        reported: [...reported],
+        lastStarted,
+        inFlight,
+        neverReported,
+        expectedIndeterminate,
+        noActivity,
+      };
+    },
+  };
+}
+
+/**
+ * Render the `[hang-locator]` block from a tracker snapshot. Always renders
+ * `last-started:`, `in-flight:` and `never-reported:`; an empty set renders
+ * `none`, an unknown expectation renders `indeterminate (no expected file
+ * set)`, and a run with no per-file activity adds an explicit sentence that
+ * the browser never reported a file.
+ */
+export function formatHangLocator(state: HangLocatorState): string {
+  const lines: string[] = [
+    '[hang-locator] per-file progress at the bound:',
+    `last-started: ${state.lastStarted ?? 'none'}`,
+    `in-flight: ${state.inFlight ?? 'none'}`,
+  ];
+  if (state.expectedIndeterminate) {
+    lines.push('never-reported: indeterminate (no expected file set)');
+  } else if (state.neverReported.length === 0) {
+    lines.push('never-reported: none');
+  } else {
+    lines.push(`never-reported: ${state.neverReported.length}`);
+    for (const file of state.neverReported) lines.push(`  - ${file}`);
+  }
+  if (state.noActivity) {
+    lines.push(
+      'no per-file activity: the browser never reported a file (no test file started or completed before the bound).',
+    );
+  }
   return lines.join('\n');
 }
 
@@ -1452,6 +1669,8 @@ interface SpawnOptions {
   timeoutMs: number;
   /** SIGTERM → SIGKILL grace period when the bound elapses. */
   killGraceMs: number;
+  /** Called with each decoded stdout/stderr chunk as it arrives. */
+  onChunk?: (chunk: string) => void;
 }
 
 const MAX_CAPTURED_TAIL = 8 * 1024 * 1024;
@@ -1485,7 +1704,12 @@ async function runVitestProcess(
   const sink = (stream: NodeJS.ReadableStream, target?: NodeJS.WriteStream) => {
     stream.on('data', (chunk: Buffer) => {
       if (target) target.write(chunk);
-      captured += chunk.toString();
+      const text = chunk.toString();
+      // Feed the progress tracker before the bounded tail can discard the
+      // chunk: the tail only holds the last 8 MB, so progress must be
+      // accumulated as chunks arrive (RISE-0MXM672SW004AN17).
+      opts.onChunk?.(text);
+      captured += text;
       if (opts.mode === 'tail' && captured.length > MAX_CAPTURED_TAIL) {
         captured = captured.slice(-MAX_CAPTURED_TAIL);
       }
@@ -1549,6 +1773,12 @@ async function runVitestProcess(
  *
  * `binPath`, `killGraceMs` and `contention` are injectable for tests — the
  * contention sample is never read from the real host in a test.
+ *
+ * `expectedFiles` feeds the per-file hang locator (the expected set from
+ * `--expect-project-coverage` / `--expected-file`): on a hang the diagnostic
+ * appends the `[hang-locator]` block naming the in-flight spec and the
+ * never-reported specs. When absent the locator degrades to last-started
+ * only and says the expectation is indeterminate.
  */
 export async function runVitestAsync(
   args: string[],
@@ -1556,12 +1786,15 @@ export async function runVitestAsync(
   binPath: string = resolveVitestBin(),
   killGraceMs: number = KILL_GRACE_MS,
   contention?: HostContention,
+  expectedFiles?: readonly string[],
 ): Promise<VitestRunResult> {
+  const locator = createHangLocator(expectedFiles);
   const attempted = await runVitestProcess([binPath, 'run', ...args], {
     streamToParent: true,
     mode: 'tail',
     timeoutMs,
     killGraceMs,
+    onChunk: (chunk) => locator.ingest(chunk),
   });
   if (attempted.timedOut) {
     // Sampled after the kill (an indicator of contention during the run).
@@ -1570,6 +1803,7 @@ export async function runVitestAsync(
       boundMs: timeoutMs,
       elapsedSecs: attempted.elapsedSecs,
       contention: contention ?? sampleHostContention(),
+      locator: locator.state(),
     });
     process.stderr.write(message + '\n');
     return { status: HANG_TIMEOUT_EXIT_CODE, output: attempted.output + message };
@@ -1641,8 +1875,14 @@ async function main(): Promise<void> {
     expectedFiles = normaliseFiles(parsed.expectedFiles);
   }
 
+  // Bind the expected set into the production runner so a hang's locator can
+  // name the never-reported specs (the injected-runner seam keeps its
+  // two-argument signature for tests).
+  const runner: VitestRunner = (args, timeoutMs) =>
+    runVitestAsync(args, timeoutMs, undefined, undefined, undefined, expectedFiles);
+
   process.exit(
-    await runWithRetry(parsed.forwarded, runVitestAsync, console.warn, parsed.timeoutMs, {
+    await runWithRetry(parsed.forwarded, runner, console.warn, parsed.timeoutMs, {
       expectedFiles,
     }),
   );
