@@ -75,6 +75,17 @@
     "vite": "^6.1.0",
     "vitest": "^4.1.11"
   },
+  "overrides": {
+    "plist": "^5.2.2",
+    "tar": "^8.1.12",
+    "app-builder-lib": {
+      "minimatch": "^11.0.22",
+      "semver": "^7.8.6"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.22"
+    }
+  },
   "license": "MIT",
   "main": "dist-electron/main.js"
 }

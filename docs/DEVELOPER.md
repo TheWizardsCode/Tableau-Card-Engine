@@ -65,6 +65,27 @@ Scheduled dependency updates are configured in [`.github/dependabot.yml`](../.gi
 
 > Dependabot alerts (security advisories) are enabled at the repository-settings level; this file configures the scheduled **version** updates. Both feed the same dependency hygiene the `sharp` / `vitest` remediation (CG-0MV2L5H25009SNNE) addressed.
 
+### Security advisories and `overrides` (CG-0MXZD4W3Z008T5BB)
+
+Advisories in this repo are dev/build-time only; the shipped runtime dependencies (`phaser`, `semver`, `steamworks.js`) never change major version as part of a security remediation.
+
+The remediation recipe is: `npm update --package-lock-only` (clears every in-range bump), then a narrowly scoped root `overrides` block for transitive packages that upstream peer ranges pin below their patched version, then `npm update --package-lock-only` again. The `overrides` currently pin `electron-builder`'s transitive tree, which upstream holds at pre-patch ranges:
+
+| Package | Pinned to | Why it cannot bump in range |
+|---|---|--- |
+| `plist` | `^5.2.2` | `app-builder-lib` pins `3.1.0`; `@electron/osx-sign` / `@electron/universal` need `^3.x` |
+| `tar` | `^8.1.12` | `app-builder-lib` / `node-gyp` pin `^7.5.x` |
+| `app-builder-lib > minimatch` | `^11.0.22` | pinned `^10.2.5` |
+| `app-builder-lib > semver` | `^7.8.6` | pinned `~7.7.3` |
+| `@electron/universal > minimatch` | `^11.0.22` | pinned `^10.x` |
+
+Rules for maintaining this block:
+
+- **Scope narrowly.** Only ever override transitive dev/build packages under the parent that pins them (`"parent": { "child": "range" }`); never add a root-level override for a runtime dependency.
+- **Re-check before adding.** Run `npm audit --json` first — most alerts clear with a plain lockfile refresh, and an override that is no longer needed just pins the tree for nothing.
+- **Validate after.** `npm run build` plus the unit and browser suites against a freshly installed tree (`npm ci`), since an override under `electron-builder` can break the packaging scripts (`npm run package`).
+- **Mirror in the game repos.** Each `tce-<game>` repo carries its own lockfile and its own copy of this block (the game repos do not inherit the core's `overrides`).
+
 ## Running Locally
 
 ```bash
