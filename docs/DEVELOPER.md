@@ -1333,6 +1333,20 @@ Two mitigations are in place in this repository:
      when no animation frame is granted. Bare rAF polling can starve for
      seconds under concurrent-suite contention even when the timeout budget is
      large.
+   - **Drive simulated pointer drags to completion, never sleep per beat**
+     (`../tce-the-rising`): a simulated drag is a frame-loop event, not a
+     wall-clock one — `dragstart` fires only once a move passes the drag
+     manager's threshold, and the drag's end plus the pressed card's
+     snap-back / reorder tweens (200 ms snap-back, 240 ms reorder) advance
+     with the loop — so a fixed `setTimeout` per beat races the loop and the
+     same spec passes on an idle machine and flakes on a loaded one. The
+     Rising's shared helper `tests/the-rising/dragGestures.ts` waits for the
+     gesture's own observable progress instead (`TheRisingTurnController.isCardDragInFlight`
+     before the release, then the drag's end and the pressed hand card's
+     tween), with `setTimeout` surviving only as the poll interval inside a
+     bounded wait, and one bounded 30 s budget per **whole** gesture
+     (`DRAG_SETTLE_LIMIT_MS`) below the browser project's 60 s `testTimeout`
+     (RISE-0MXHG3T32005V1FY, RISE-0MX7O0XGD004UTIA).
    - **Tear down Phaser games synchronously**
      (`@core-tests/helpers/phaserCanvasPool`): `game.destroy()` only sets
      `pendingDestroy`; the real teardown (renderer, tweens, input, loop) runs
